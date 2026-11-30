@@ -13,7 +13,9 @@ from .core import (
 
 _LAZY_EXPORTS = {
     'ActionMaskingPPOTorchRLModule': ('.rllib.module', 'ActionMaskingPPOTorchRLModule'),
+    'GrpcScalingBackend': ('.grpc.backend', 'GrpcScalingBackend'),
     'RLlibPPOPolicy': ('.rllib.policy', 'RLlibPPOPolicy'),
+    'ZoneControllerDaemon': ('.daemon', 'ZoneControllerDaemon'),
     'load_rllib_module': ('.rllib.policy', 'load_rllib_module'),
 }
 
@@ -31,6 +33,7 @@ __all__ = [
     'ActionMaskingPPOTorchRLModule',
     'CommandOutcome',
     'FEATURES_PER_RING',
+    'GrpcScalingBackend',
     'ObservationEncoder',
     'PPOConfig',
     'RLlibPPOPolicy',
@@ -44,6 +47,7 @@ __all__ = [
     'ScalingPolicy',
     'ScalingResult',
     'ZoneController',
+    'ZoneControllerDaemon',
     'ZoneObservation',
     'load_rllib_module',
 ]

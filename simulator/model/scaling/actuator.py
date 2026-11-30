@@ -334,6 +334,7 @@ class RegionActuator:
         ring_configs: Mapping[str, RingScalingConfig],
         default_config: RingScalingConfig,
         *,
+        ring_ids: tuple[str, ...] | None = None,
         rng: Generator,
     ) -> None:
         # Verifica che la regione abbia un'infrastruttura simulata.
@@ -343,20 +344,27 @@ class RegionActuator:
 
         # Inizializza lo stato dell'attuatore regionale.
         #
-        # L'ordine dei ring è stabile e deterministico,
-        # basato sull'ordine di inserimento dei ring nell'infrastruttura.
-        #
-        # Ogni ring ha un proprio attuatore che gestisce quota, provisioning e drain.
+        # Se `ring_ids` è specificato, limita osservazione, contabilità e azioni
+        # al sottoinsieme di ring gestiti dallo scaler.
+        # Altrimenti include tutti i ring della regione in ordine di inserimento.
+        if ring_ids is not None:
+            missing = [rid for rid in ring_ids if rid not in infrastructure.rings]
+            if missing:
+                raise ValueError(f'Ring non trovati nella regione {region.name}: {", ".join(missing)}')
+            selected_ring_ids = tuple(dict.fromkeys(ring_ids))
+        else:
+            selected_ring_ids = tuple(infrastructure.rings.keys())
+
         self._region = region
         self._rng = rng
         self._state_version = 0
-        self._ring_order: tuple[str, ...] = tuple(infrastructure.rings.keys())
+        self._ring_order: tuple[str, ...] = selected_ring_ids
         self._rings: dict[str, RingActuator] = {
             ring_id: RingActuator(
-                ring,
+                infrastructure.rings[ring_id],
                 ring_configs.get(ring_id, default_config),
             )
-            for ring_id, ring in infrastructure.rings.items()
+            for ring_id in selected_ring_ids
         }
 
         # Contatori regionali dei comandi.

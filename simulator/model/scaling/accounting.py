@@ -78,11 +78,13 @@ class RegionAccounting:
         self._last_time_s = 0.0
         self._interval_start_s = 0.0
 
-        # Stato potenza nodi attivi e in drain (chiave = node.key).
+        # Stato potenza nodi attivi e in drain (chiave = node.key) per i soli ring gestiti.
         self._node_power: dict[str, _NodePowerState] = {}
         infra = self._region.infrastructure
         assert infra is not None
-        for ring_id, ring in infra.rings.items():
+        self._scoped_rings = len(actuator.rings) < len(infra.rings)
+        for ring_id in actuator.ring_order:
+            ring = infra.rings[ring_id]
             for node in ring:
                 self._node_power[node.key] = _NodePowerState(
                     ring_id=ring_id,
@@ -217,6 +219,8 @@ class RegionAccounting:
     def _on_node_registered(self, notification: NodeRegistered, now: float) -> None:
         if notification.region.name != self._region.name:
             return
+        if notification.ring.id not in self._actuator.rings:
+            return
         self.advance_to(now)
         self._node_power[notification.node.key] = _NodePowerState(
             ring_id=notification.ring.id,
@@ -345,6 +349,18 @@ class RegionAccounting:
                 can_scale_in=ring_act.can_scale_in(now),
             ))
 
+        # Se lo scaler gestisce un sottoinsieme dei ring della regione (es. solo `edge-x86`),
+        # D_t aggrega esclusivamente attese e penalità dei ring gestiti.
+        wait_req_s = (
+            sum(self._interval_wait_req_s_by_ring.values())
+            if self._scoped_rings
+            else self._interval_wait_req_s_total
+        )
+        rej_pen_req_s = (
+            sum(self._interval_rej_pen_by_ring.values())
+            if self._scoped_rings
+            else self._interval_rej_pen_total
+        )
         return ZoneObservation(
             region_id=self._region.name,
             timestamp_s=now,
@@ -352,8 +368,8 @@ class RegionAccounting:
             rings=tuple(rings),
             interval_energy_kwh=sum(energy_kwh_by_ring.values()),
             interval_allocation_cost=sum(self._interval_alloc_by_ring.values()),
-            interval_wait_req_s=self._interval_wait_req_s_total,
-            interval_rejection_penalty_req_s=self._interval_rej_pen_total,
+            interval_wait_req_s=wait_req_s,
+            interval_rejection_penalty_req_s=rej_pen_req_s,
         )
 
     def observe(self, now: float) -> tuple[dict[str, dict[str, float | int]], np.ndarray]:

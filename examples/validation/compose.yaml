@@ -20,6 +20,8 @@ x-worker: &worker
   # On SELinux hosts, these workers need access to the host Docker socket.
   security_opt:
     - label=disable
+  group_add:
+    - "${LAB_DOCKER_GID:-0}"
   volumes:
     - ./config:/lab/config:ro,z
     - ./start-serverledge.sh:/lab/start-serverledge.sh:ro,z
@@ -63,6 +65,18 @@ services:
     <<: *worker
     command: [serverledge, /lab/config/edge-2.toml]
     environment: { <<: *etcd, LAB_HTTP_PORT: "13301" }
+  edge-3:
+    <<: *worker
+    command: [serverledge, /lab/config/edge-3.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13309" }
+  edge-4:
+    <<: *worker
+    command: [serverledge, /lab/config/edge-4.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13310" }
+  edge-5:
+    <<: *worker
+    command: [serverledge, /lab/config/edge-5.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13311" }
   gateway:
     <<: *worker
     command: [serverledge, /lab/config/gateway.toml]
@@ -102,6 +116,12 @@ services:
         condition: service_healthy
       edge-2:
         condition: service_healthy
+      edge-3:
+        condition: service_healthy
+      edge-4:
+        condition: service_healthy
+      edge-5:
+        condition: service_healthy
       gateway:
         condition: service_healthy
       archive:
@@ -116,6 +136,40 @@ services:
         condition: service_healthy
       cloud-worker:
         condition: service_healthy
+  infracontroller-amd64:
+    <<: *serverledge
+    security_opt:
+      - label=disable
+    group_add:
+      - "${LAB_DOCKER_GID:-0}"
+    entrypoint: ["/usr/local/bin/infracontroller"]
+    command:
+      - -listen=:50051
+      - -area=SIM_EDGE
+      - -ring-id=amd64
+      - -arch=amd64
+      - -lb-url=http://127.0.0.1:13231
+      - -etcd=${LAB_ETCD_ADDRESS:-etcd.serverledge.homelab.local:2379}
+      - -min-nodes=1
+      - -max-nodes=10
+      - -boot-time=3s
+      - -idle-watts=20
+      - -busy-watts=60
+      - -boot-watts=45
+      - -drain-watts=25
+      - -node-memory-mb=512
+      - -node-cpus=2.0
+      - -docker-image=serverledge-validation:local
+      - -docker-network-mode=host
+      - -docker-gid=${LAB_DOCKER_GID:-0}
+      - -docker-security-opt=label=disable
+      - -base-api-port=13320
+      - -base-udp-port=19890
+    volumes:
+      - ${LAB_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    stop_signal: SIGTERM
+    depends_on:
+      - lb
   cli:
     <<: *serverledge
     profiles: [tools]

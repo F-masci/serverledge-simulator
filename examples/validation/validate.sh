@@ -75,11 +75,15 @@ Uso:
 
 Opzioni per 'run' (validazione end-to-end):
   --scenario FILE       Scenario da validare (default: examples/scenarios/validation.toml)
-  --arrivals N          Numero di arrivi da generare e riprodurre (default: 100)
+  --arrivals N          Numero di arrivi da generare e riprodurre (default: 2000)
   --concurrency N       Massimo richieste HTTP contemporanee nel replay (default: 32)
   --timeout S           Timeout HTTP in secondi per singola richiesta (default: 30)
   --url URL             URL del load balancer Serverledge (default: http://127.0.0.1:13231)
-  --output-dir DIR      Cartella in cui salvare simulator.txt, real.jsonl, comparison.txt e report.html
+  --scaler-policy MODE  Policy dello Zone Controller reale: ppo, threshold, hold, none (default: ppo)
+  --scaler-checkpoint P Checkpoint RLlib per --scaler-policy ppo (default: checkpoints/ppo_validation)
+  --scaler-interval S   Intervallo Delta dello Zone Controller reale in secondi (default: 5.0)
+  --scaler-addr ADDR    Indirizzo gRPC dell'Infra Controller amd64 (default: 127.0.0.1:50051)
+  --output-dir DIR      Cartella in cui salvare simulator.txt, real.jsonl, real_scaler.json, comparison.txt e report.html
   --settle-s S          Attesa in secondi dopo l'avvio per il discovery in etcd (default: 3)
   --local-etcd          Avvia un container etcd locale su 127.0.0.1:2379 invece dell'etcd remoto
   --no-build            Salta il rebuild dell'immagine Docker di Serverledge
@@ -102,11 +106,33 @@ CONDA_ENV_NAME="${CONDA_ENV:-$(detect_default_env)}"
 CLEANUP_DO_DOWN=0
 CLEANUP_SKIP_UP=0
 CLEANUP_LOCAL_ETCD=0
+SCALER_PID=""
+
+stop_scaler_daemon() {
+  if [[ -n "${SCALER_PID}" ]] && kill -0 "${SCALER_PID}" 2>/dev/null; then
+    kill -TERM "${SCALER_PID}" 2>/dev/null || true
+    wait "${SCALER_PID}" 2>/dev/null || true
+  fi
+  SCALER_PID=""
+}
+
+remove_managed_workers() {
+  # Arresta in modo graceful (SIGTERM -> deregister da etcd) e poi rimuove eventuali
+  # worker avviati dinamicamente dall'Infra Controller in esecuzioni precedenti.
+  local managed
+  managed="$(docker ps -aq --filter 'label=serverledge.managed=true' 2>/dev/null || true)"
+  if [[ -n "$managed" ]]; then
+    docker stop -t 10 $managed >/dev/null 2>&1 || true
+    docker rm -f $managed >/dev/null 2>&1 || true
+  fi
+}
 
 cleanup() {
+  stop_scaler_daemon
   if [[ "${CLEANUP_DO_DOWN}" -eq 1 && "${CLEANUP_SKIP_UP}" -eq 0 ]]; then
     echo ""
     echo "==> Arresto del lab Serverledge..."
+    remove_managed_workers
     run_compose "${CLEANUP_LOCAL_ETCD}" down
   fi
 }
@@ -125,6 +151,10 @@ open_html_report() {
 run_compose() {
   local local_etcd="$1"
   shift
+  local docker_sock="${LAB_DOCKER_SOCKET:-/var/run/docker.sock}"
+  if [[ -z "${LAB_DOCKER_GID:-}" && -S "$docker_sock" ]]; then
+    export LAB_DOCKER_GID="$(stat -c '%g' "$docker_sock" 2>/dev/null || echo 0)"
+  fi
   local args=()
   if [[ "$local_etcd" -eq 1 ]]; then
     export LAB_ETCD_ADDRESS="127.0.0.1:2379"
@@ -135,10 +165,14 @@ run_compose() {
 
 cmd_run() {
   local scenario="$DEFAULT_SCENARIO"
-  local arrivals="100"
+  local arrivals="2000"
   local concurrency="32"
   local timeout_s="30"
   local url="http://127.0.0.1:13231"
+  local scaler_policy="ppo"
+  local scaler_checkpoint="$ROOT_DIR/checkpoints/ppo_validation"
+  local scaler_interval="5.0"
+  local scaler_addr="127.0.0.1:50051"
   local output_dir=""
   local settle_s="3"
   local local_etcd=0
@@ -155,6 +189,10 @@ cmd_run() {
       --concurrency) concurrency="$2"; shift 2 ;;
       --timeout) timeout_s="$2"; shift 2 ;;
       --url) url="$2"; shift 2 ;;
+      --scaler-policy) scaler_policy="$2"; shift 2 ;;
+      --scaler-checkpoint) scaler_checkpoint="$(realpath -- "$2")"; shift 2 ;;
+      --scaler-interval) scaler_interval="$2"; shift 2 ;;
+      --scaler-addr) scaler_addr="$2"; shift 2 ;;
       --output-dir) output_dir="$2"; shift 2 ;;
       --settle-s) settle_s="$2"; shift 2 ;;
       --local-etcd) local_etcd=1; shift ;;
@@ -183,6 +221,8 @@ cmd_run() {
 
   local sim_report="$output_dir/simulator.txt"
   local real_jsonl="$output_dir/real.jsonl"
+  local real_scaler_json="$output_dir/real_scaler.json"
+  local real_scaler_log="$output_dir/real_scaler.log"
   local cmp_report="$output_dir/comparison.txt"
   local html_report="$output_dir/report.html"
 
@@ -210,6 +250,7 @@ cmd_run() {
       # Avvia prima etcd locale così i worker lo trovano subito pronto.
       run_compose 1 up -d --wait etcd
     fi
+    remove_managed_workers
     run_compose "$local_etcd" "${up_args[@]}"
     if [[ "$settle_s" != "0" ]]; then
       echo "Attesa ${settle_s}s per il discovery dei nodi in etcd..."
@@ -237,17 +278,40 @@ cmd_run() {
 
   echo ""
   echo "==> [4/5] Replay della stessa traccia sul sistema Serverledge reale..."
-  python "$VALIDATION_DIR/replay.py" \
+  if [[ "$scaler_policy" != "none" ]]; then
+    local daemon_args=(
+      -m scaler.daemon
+      --region SIM_EDGE
+      --ring "amd64=${scaler_addr}"
+      --interval "$scaler_interval"
+      --policy "$scaler_policy"
+      --metrics-output "$real_scaler_json"
+    )
+    if [[ -n "$scaler_checkpoint" ]]; then
+      daemon_args+=(--checkpoint "$scaler_checkpoint")
+    fi
+    echo "Avvio Zone Controller Python (policy=${scaler_policy}, ring amd64=${scaler_addr}, Delta=${scaler_interval}s)..."
+    (cd -- "$ROOT_DIR" && python "${daemon_args[@]}") >"$real_scaler_log" 2>&1 &
+    SCALER_PID="$!"
+  fi
+
+  (cd -- "$ROOT_DIR" && python "$VALIDATION_DIR/replay.py" \
     --scenario "$scenario" \
     --arrivals "$arrivals" \
     --concurrency "$concurrency" \
     --timeout "$timeout_s" \
     --url "$url" \
-    --output "$real_jsonl"
+    --output "$real_jsonl")
+
+  stop_scaler_daemon
 
   echo ""
   echo "==> [5/5] Confronto simulatore vs sistema reale..."
-  python "$VALIDATION_DIR/compare.py" "$real_jsonl" --scenario "$scenario" --html "$html_report" | tee "$cmp_report"
+  local cmp_args=("$real_jsonl" --scenario "$scenario" --html "$html_report")
+  if [[ -f "$real_scaler_json" ]]; then
+    cmp_args+=(--real-scaler "$real_scaler_json")
+  fi
+  (cd -- "$ROOT_DIR" && python "$VALIDATION_DIR/compare.py" "${cmp_args[@]}") | tee "$cmp_report"
 
   echo ""
   echo "Risultati salvati in: $output_dir"
@@ -294,6 +358,7 @@ cmd_down() {
       *) extra+=("$1"); shift ;;
     esac
   done
+  remove_managed_workers
   # Usa sempre --profile local-etcd in down così ferma anche etcd se era stato avviato.
   (cd -- "$VALIDATION_DIR" && docker compose --profile local-etcd down "${extra[@]}")
 }

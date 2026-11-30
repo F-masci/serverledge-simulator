@@ -50,7 +50,13 @@ class Scaler:
         self._rng = RandomStreams(seed).stream(StreamKind.SCALING, stream_id or f'scaler/{region.name}')
 
         # Inizializza i componenti principali: actuator, accounting e controller.
-        self._actuator = RegionActuator(region, ring_configs or {}, config.default_ring, rng=self._rng)
+        self._actuator = RegionActuator(
+            region,
+            ring_configs or {},
+            config.default_ring,
+            ring_ids=config.rings,
+            rng=self._rng,
+        )
         if actuator_bindings is not None:
             actuator_bindings.bind(self._actuator)
         self._accounting = RegionAccounting(
@@ -97,6 +103,17 @@ class Scaler:
         # Se la modalità è NONE, non creare alcuno scaler
         if config.mode is ScalerMode.NONE:
             return None
+
+        # Se la modalità è Threshold, crea la baseline deterministica
+        if config.mode is ScalerMode.THRESHOLD:
+            return ThresholdScaler(
+                config,
+                region=region,
+                ring_configs=ring_configs,
+                actuator_bindings=actuator_bindings,
+                seed=seed,
+                stream_id=stream_id,
+            )
 
         # Se la modalità è PPO, creare un'istanza di PPOScaler
         if config.mode is ScalerMode.PPO:
@@ -241,6 +258,46 @@ class Scaler:
         return f'<{type(self).__name__} region={self._region.name} mode={self.mode.value}>'
 
 
+class ThresholdScaler(Scaler):
+    """Scaler regionale baseline a soglie di utilizzazione."""
+
+    mode = ScalerMode.THRESHOLD
+
+    def __init__(
+        self,
+        config: ScalerConfig,
+        *,
+        region: 'Region',
+        ring_configs: Mapping[str, RingScalingConfig] | None = None,
+        actuator_bindings: 'ActuatorBindings | None' = None,
+        seed: int = 12345,
+        stream_id: str | None = None,
+    ) -> None:
+        from scaler.core.policies import ThresholdBaselinePolicy
+
+        infra = region.infrastructure
+        assert infra is not None
+        ring_ids = config.rings if config.rings is not None else tuple(infra.rings.keys())
+        policy = ThresholdBaselinePolicy(
+            ring_ids,
+            scale_out_threshold=config.scale_out_threshold,
+            scale_in_threshold=config.scale_in_threshold,
+        )
+        self._policy = policy
+        super().__init__(
+            config, region=region, policy=policy, ring_configs=ring_configs,
+            actuator_bindings=actuator_bindings,
+            seed=seed, stream_id=stream_id,
+        )
+
+    def _algorithm_metrics(self) -> dict[str, Any]:
+        return {
+            'backend': 'threshold',
+            'scale_out_threshold': self._policy.scale_out_threshold,
+            'scale_in_threshold': self._policy.scale_in_threshold,
+        }
+
+
 class PPOScaler(Scaler):
     """Scaler regionale basato su Ray RLlib PPO (PyTorch RLModule con action masking)."""
 
@@ -262,7 +319,8 @@ class PPOScaler(Scaler):
 
         infra = region.infrastructure
         assert infra is not None
-        num_rings = len(infra.rings)
+        managed_rings = config.rings if config.rings is not None else tuple(infra.rings.keys())
+        num_rings = len(managed_rings)
         obs_dim = num_rings * FEATURES_PER_RING * config.history_length
         action_dim = 1 + 2 * num_rings
 

@@ -10,11 +10,14 @@ from pathlib import Path
 from statistics import mean
 
 from numpy import percentile
+from simulator.core.simulation import Simulation
 from simulator.io.scenario import Scenario
-from simulator.observer import Notification, RequestCompleted, RequestRejected, observer
+from simulator.observer import (
+    NodeRegistered, NodeRemoved, Notification, RequestArrived, RequestCompleted, RequestRejected, observer,
+)
 from simulator.utils.report import _percent, _seconds, _table
 
-from replay import sample_arrivals
+from replay import Arrival
 from report_html import render_html_report
 
 
@@ -79,13 +82,22 @@ def _load_replay_rows(results_path: Path) -> dict[int, dict]:
     return rows
 
 
-def _simulate_outcomes(scenario: Scenario, total_requests: int) -> tuple[list, list[Outcome]]:
-    """Esegue la traccia sul simulatore e raccoglie gli esiti delle richieste."""
+def _simulate_outcomes(
+    scenario: Scenario, total_requests: int,
+) -> tuple[list[Arrival], list[Outcome], dict | None, list[dict]]:
+    """Esegue la traccia sul simulatore e raccoglie esiti, metriche scaler ed eventi di topologia."""
+    arrivals: list[Arrival] = []
     simulated: Counter[str] = Counter()
     simulated_outcomes: list[Outcome] = []
+    sim_scaling_events: list[dict] = []
+    simulation = Simulation(scenario)
 
     def record(event: Notification) -> None:
-        if isinstance(event, RequestCompleted):
+        if isinstance(event, RequestArrived) and event.run_id == simulation.run_id:
+            duration = event.request.service_duration
+            assert duration is not None
+            arrivals.append(Arrival(len(arrivals) + 1, event.function.name, event.sim_time_s, duration))
+        elif isinstance(event, RequestCompleted):
             node_name = event.node.id.key if event.node is not None else None
             fallback_region = event.region.name if getattr(event, "region", None) is not None else None
             region_name = event.node.region.name if event.node is not None else fallback_region
@@ -97,17 +109,38 @@ def _simulate_outcomes(scenario: Scenario, total_requests: int) -> tuple[list, l
         elif isinstance(event, RequestRejected):
             simulated_outcomes.append(Outcome(event.function.name, "rejected"))
             simulated[event.function.name] += 1
+        elif isinstance(event, NodeRegistered) and event.sim_time_s > 0.0 and event.region.name == scenario.primary_region:
+            sim_scaling_events.append({
+                "time_s": event.sim_time_s,
+                "action": "scale_out",
+                "node": event.node.id.key,
+                "ring": event.ring.id,
+            })
+        elif isinstance(event, NodeRemoved) and event.sim_time_s > 0.0 and event.region.name == scenario.primary_region:
+            sim_scaling_events.append({
+                "time_s": event.sim_time_s,
+                "action": "scale_in",
+                "node": event.node.id.key,
+                "ring": event.ring.id,
+            })
 
     unsubscribe = observer.subscribe(record)
     try:
-        arrivals = sample_arrivals(scenario, total_requests)
+        simulation.run(arrivals=total_requests)
     finally:
         unsubscribe()
+
+    primary_region = simulation.regions.get(scenario.primary_region)
+    sim_scaler = (
+        primary_region.scaler.metrics_snapshot()
+        if primary_region is not None and primary_region.scaler is not None
+        else None
+    )
 
     functions = Counter(arrival.function for arrival in arrivals)
     for name, count in (functions - simulated).items():
         simulated_outcomes.extend(Outcome(name, "pending") for _ in range(count))
-    return arrivals, simulated_outcomes
+    return arrivals, simulated_outcomes, sim_scaler, sim_scaling_events
 
 
 def _build_real_outcomes(arrivals: list, rows: dict[int, dict], cutoff: float) -> list[Outcome]:
@@ -136,12 +169,39 @@ def _build_real_outcomes(arrivals: list, rows: dict[int, dict], cutoff: float) -
     return real_outcomes
 
 
+def _scaler_summary_row(system_label: str, stats: dict | None) -> tuple[object, ...]:
+    """Estrae una riga tabellare leggibile dallo snapshot metriche dello scaler (simulato o reale)."""
+    if not stats:
+        return (system_label, "n.d.", "n.d.", "n.d.", "n.d.", "n.d.", "n.d.", "n.d.")
+    actuator = stats.get("actuator", {})
+    costs = stats.get("costs", {})
+    so_req = actuator.get("scale_out_requested", 0)
+    so_ok = actuator.get("scale_out_completed", 0)
+    si_req = actuator.get("scale_in_requested", 0)
+    si_ok = actuator.get("scale_in_completed", 0)
+    energy = costs.get("total_energy_kwh")
+    d_cost = costs.get("total_d_cost_req_s")
+    reward = costs.get("total_reward")
+    return (
+        system_label,
+        stats.get("mode", "n.d."),
+        stats.get("decisions", 0),
+        f"{so_req}/{so_ok}",
+        f"{si_req}/{si_ok}",
+        f"{energy:.5f} kWh" if isinstance(energy, (int, float)) else "n.d.",
+        f"{d_cost:.2f} req·s" if isinstance(d_cost, (int, float)) else "n.d.",
+        f"{reward:.3f}" if isinstance(reward, (int, float)) else "n.d.",
+    )
+
+
 def _print_comparison_tables(
     cutoff: float,
     functions: Counter[str],
     simulated_outcomes: list[Outcome],
     real_outcomes: list[Outcome],
     rows: dict[int, dict],
+    sim_scaler: dict | None = None,
+    real_scaler: dict | None = None,
 ) -> None:
     """Stampa le tabelle testuali di confronto tra simulatore e sistema reale."""
     headers = ("Sistema", "Arrivi", "Completate", "Rifiutate", "Pendenti", "Errori",
@@ -150,6 +210,17 @@ def _print_comparison_tables(
     print(_table("Invocazioni e latenza", headers, [
         ("Simulatore", *summarize(simulated_outcomes)), ("Reale", *summarize(real_outcomes)),
     ]))
+    if sim_scaler is not None or real_scaler is not None:
+        print()
+        scaler_headers = (
+            "Sistema", "Modalità", "Decisioni",
+            "Scale-out (req/ok)", "Scale-in (req/ok)",
+            "Energia", "Costo D", "Reward totale",
+        )
+        print(_table("Metriche Autoscaler (Simulatore vs Reale)", scaler_headers, [
+            _scaler_summary_row("Simulatore", sim_scaler),
+            _scaler_summary_row("Reale", real_scaler),
+        ]))
     print()
     print(_table("Invocazioni per funzione", ("Funzione", *headers), (
         (name, system, *summarize([item for item in outcomes if item.function == name]))
@@ -177,6 +248,7 @@ def main() -> None:
     parser.add_argument("results", type=Path, help="File JSONL prodotto da validate.sh replay (o run)")
     parser.add_argument("--scenario", type=Path,
                         default=Path(__file__).resolve().parents[1] / "scenarios/validation.toml")
+    parser.add_argument("--real-scaler", type=Path, help="File JSON delle metriche dello Zone Controller reale")
     parser.add_argument("--html", type=Path, help="Salva un report grafico HTML autonomo al percorso indicato")
     parser.add_argument("--open", action="store_true", help="Apri automaticamente il report HTML nel browser")
     args = parser.parse_args()
@@ -184,13 +256,19 @@ def main() -> None:
     try:
         results_path = _safe_cli_path(args.results)
         scenario_path = _safe_cli_path(args.scenario)
+        real_scaler_path = _safe_cli_path(args.real_scaler) if args.real_scaler else None
         html_path = _safe_cli_path(args.html) if args.html else None
         rows = _load_replay_rows(results_path)
+        real_scaler = (
+            json.loads(real_scaler_path.read_text(encoding="utf-8"))
+            if real_scaler_path is not None
+            else None
+        )
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
     scenario = Scenario.load(scenario_path)
-    arrivals, simulated_outcomes = _simulate_outcomes(scenario, len(rows))
+    arrivals, simulated_outcomes, sim_scaler, sim_scaling_events = _simulate_outcomes(scenario, len(rows))
     if len(arrivals) != len(rows):
         parser.error("Il numero di arrivi del simulatore differisce dal file reale")
 
@@ -201,7 +279,10 @@ def main() -> None:
         parser.error(str(error))
 
     functions = Counter(arrival.function for arrival in arrivals)
-    _print_comparison_tables(cutoff, functions, simulated_outcomes, real_outcomes, rows)
+    _print_comparison_tables(
+        cutoff, functions, simulated_outcomes, real_outcomes, rows,
+        sim_scaler=sim_scaler, real_scaler=real_scaler,
+    )
 
     if html_path is not None:
         html_content = render_html_report(
@@ -213,6 +294,10 @@ def main() -> None:
             rows=rows,
             simulated_outcomes=simulated_outcomes,
             real_outcomes=real_outcomes,
+            sim_scaler=sim_scaler,
+            real_scaler=real_scaler,
+            scenario=scenario,
+            sim_scaling_events=sim_scaling_events,
         )
         html_path.parent.mkdir(parents=True, exist_ok=True)
         html_path.write_text(html_content, encoding="utf-8")

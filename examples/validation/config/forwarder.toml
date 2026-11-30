@@ -15,6 +15,7 @@ janitor.interval = 1
 
 registry.monitoring.interval = 2
 registry.nearby.interval = 2
+registry.neighbors.count = 16
 metrics.enabled = false
 profiling.enabled = false
 factory.images.refresh = false

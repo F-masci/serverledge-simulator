@@ -25,10 +25,11 @@ from .ring import RingScalingConfig
 
 class ScalerMode(StrEnum):
     """Algoritmi di autoscaling selezionabili per una regione."""
-    NONE = 'None'        # Autoscaling disabilitato (topologia statica).
-    PPO = 'PPO'          # Proximal Policy Optimization (Ray RLlib).
-    DDQN = 'DDQN'        # Double DQN (non ancora implementato).
-    RAINBOW = 'Rainbow'  # Rainbow DQN (non ancora implementato).
+    NONE = 'None'            # Autoscaling disabilitato (topologia statica).
+    THRESHOLD = 'Threshold'  # Baseline deterministica a soglie di utilizzazione.
+    PPO = 'PPO'              # Proximal Policy Optimization (Ray RLlib).
+    DDQN = 'DDQN'            # Double DQN (non ancora implementato).
+    RAINBOW = 'Rainbow'      # Rainbow DQN (non ancora implementato).
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,9 @@ class ScalerConfig:
     mode: ScalerMode = ScalerMode.NONE
     interval_s: float = 5.0
     history_length: int = 1
+    scale_out_threshold: float = 0.75
+    scale_in_threshold: float = 0.25
+    rings: tuple[str, ...] | None = None
     reward: RewardConfig = field(default_factory=RewardConfig)
     ppo: PPOConfig = field(default_factory=PPOConfig)
     default_ring: RingScalingConfig = field(default_factory=RingScalingConfig)
@@ -47,6 +51,8 @@ class ScalerConfig:
             raise ValueError(f'scaler.mode deve essere uno tra {", ".join(ScalerMode)}')
         positive_number(self.interval_s, 'scaler.interval_s')
         positive_integer(self.history_length, 'scaler.history_length')
+        if self.rings is not None and (not self.rings or any(not isinstance(r, str) or not r.strip() for r in self.rings)):
+            raise ValueError('scaler.rings deve essere una lista non vuota di identificativi di ring')
 
     @property
     def is_enabled(self) -> bool:
@@ -68,7 +74,11 @@ class ScalerConfig:
                 raise ValueError(f'{prefix} deve essere uno tra {modes}') from error
             return cls(mode=mode)
 
-        allowed = {'mode', 'interval_s', 'history_length', 'reward', 'ppo', 'default_ring'}
+        allowed = {
+            'mode', 'interval_s', 'history_length',
+            'scale_out_threshold', 'scale_in_threshold', 'rings',
+            'reward', 'ppo', 'default_ring',
+        }
         if not isinstance(data, Mapping) or data.keys() - allowed:
             raise ValueError(f'{prefix} ammette solo: {", ".join(sorted(allowed))}')
         raw_mode = data.get('mode', ScalerMode.PPO.value)
@@ -77,10 +87,20 @@ class ScalerConfig:
         except ValueError as error:
             modes = ', '.join(ScalerMode)
             raise ValueError(f'{prefix}.mode deve essere uno tra {modes}') from error
+        raw_rings = data.get('rings')
+        if raw_rings is None:
+            parsed_rings = None
+        elif isinstance(raw_rings, (list, tuple)):
+            parsed_rings = tuple(str(r) for r in raw_rings)
+        else:
+            raise ValueError(f'{prefix}.rings deve essere una lista di stringhe')
         return cls(
             mode=mode,
             interval_s=positive_number(data.get('interval_s', 5.0), f'{prefix}.interval_s'),
             history_length=positive_integer(data.get('history_length', 1), f'{prefix}.history_length'),
+            scale_out_threshold=float(data.get('scale_out_threshold', 0.75)),
+            scale_in_threshold=float(data.get('scale_in_threshold', 0.25)),
+            rings=parsed_rings,
             reward=RewardConfig.parse(data.get('reward'), prefix=f'{prefix}.reward'),
             ppo=PPOConfig.parse(data.get('ppo'), prefix=f'{prefix}.ppo'),
             default_ring=RingScalingConfig.parse(data.get('default_ring'), prefix=f'{prefix}.default_ring'),

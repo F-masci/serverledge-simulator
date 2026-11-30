@@ -3,3 +3,5 @@ PyYAML>=6
 gymnasium>=1.0
 torch>=2.4
 ray[rllib]>=2.40
+grpcio>=1.68
+grpcio-tools>=1.68

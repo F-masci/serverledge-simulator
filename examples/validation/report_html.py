@@ -325,22 +325,92 @@ def _build_fn_rows_html(fn_names: list[str], per_fn: dict[str, tuple[MetricSumma
     return fn_rows_html
 
 
+@dataclass(frozen=True)
+class RingLoadDistribution:
+    """Statistiche sulla distribuzione del carico tra i nodi di un ring per una funzione."""
+
+    total: int
+    active_nodes: int
+    ranked_shares: tuple[float, ...]
+    top1_pct: float | None
+    top4_pct: float | None
+    jain_index: float | None
+
+
+def _compute_ring_distribution(outcomes: list[Any]) -> RingLoadDistribution:
+    """Calcola la distribuzione ordinata per rank delle invocazioni completate tra i nodi."""
+    counts = Counter(
+        getattr(item, "node", None)
+        for item in outcomes
+        if item.status == "completed" and getattr(item, "node", None)
+    )
+    total = sum(counts.values())
+    if total <= 0:
+        return RingLoadDistribution(
+            total=0, active_nodes=0, ranked_shares=(), top1_pct=None, top4_pct=None, jain_index=None,
+        )
+    ordered = [count for _, count in counts.most_common()]
+    shares = tuple(count / total for count in ordered)
+    sum_sq = sum(c * c for c in ordered)
+    jain = (total * total) / (len(ordered) * sum_sq) if sum_sq > 0 else None
+    return RingLoadDistribution(
+        total=total,
+        active_nodes=len(ordered),
+        ranked_shares=shares,
+        top1_pct=shares[0] * 100.0,
+        top4_pct=sum(shares[:4]) * 100.0,
+        jain_index=jain,
+    )
+
+
+def _rank_tvd_pct(sim_dist: RingLoadDistribution, real_dist: RingLoadDistribution) -> float | None:
+    """Total Variation Distance (%) tra le distribuzioni ordinate per rank di simulatore e reale."""
+    if sim_dist.total == 0 or real_dist.total == 0:
+        return None
+    n = max(len(sim_dist.ranked_shares), len(real_dist.ranked_shares))
+    tvd = 0.5 * sum(
+        abs(
+            (sim_dist.ranked_shares[i] if i < len(sim_dist.ranked_shares) else 0.0)
+            - (real_dist.ranked_shares[i] if i < len(real_dist.ranked_shares) else 0.0)
+        )
+        for i in range(n)
+    )
+    return tvd * 100.0
+
+
+def _fmt_rank_profile(dist: RingLoadDistribution, limit: int = 4) -> str:
+    """Formatta le quote percentuali dei primi `limit` nodi in ordine di carico."""
+    if not dist.ranked_shares:
+        return '<span class="muted">n.d.</span>'
+    parts = [f"{share * 100:.1f}%" for share in dist.ranked_shares[:limit]]
+    suffix = " …" if len(dist.ranked_shares) > limit else ""
+    return escape(" · ".join(parts) + suffix)
+
+
 def _build_placement_rows_html(
     fn_names: list[str], simulated_outcomes: list[Any], real_outcomes: list[Any],
-) -> list[str]:
-    """Costruisce le righe HTML della tabella di confronto placement/forwarding."""
-    placement_rows_html = []
+) -> tuple[list[str], list[str]]:
+    """Costruisce le righe HTML per placement e per distribuzione del carico nel ring."""
+    placement_rows_html: list[str] = []
+    distribution_rows_html: list[str] = []
     for name in fn_names:
         sim_fn = [o for o in simulated_outcomes if o.function == name]
         real_fn = [o for o in real_outcomes if o.function == name]
         sim_nodes = {getattr(o, "node", None) for o in sim_fn if o.status == "completed" and getattr(o, "node", None)}
         real_nodes = {getattr(o, "node", None) for o in real_fn if o.status == "completed" and getattr(o, "node", None)}
+        sim_dist = _compute_ring_distribution(sim_fn)
+        real_dist = _compute_ring_distribution(real_fn)
+        tvd = _rank_tvd_pct(sim_dist, real_dist)
+
         if not real_nodes and not sim_nodes:
             match_badge = '<span class="delta muted">n.d.</span>'
         elif sim_nodes == real_nodes:
             match_badge = '<span class="delta good">Allineato</span>'
+        elif tvd is not None and tvd <= 20.0:
+            match_badge = '<span class="delta info">Distribuzione allineata</span>'
         else:
             match_badge = '<span class="delta warn">Routing diverso</span>'
+
         placement_rows_html.append(
             f"""
             <tr>
@@ -350,7 +420,36 @@ def _build_placement_rows_html(
               <td>{match_badge}</td>
             </tr>"""
         )
-    return placement_rows_html
+
+        tvd_html = (
+            '<span class="delta muted">n.d.</span>'
+            if tvd is None
+            else f'<span class="delta {"good" if tvd <= 15.0 else "info" if tvd <= 25.0 else "warn"}">{tvd:.1f}%</span>'
+        )
+        sim_jain = f"{sim_dist.jain_index:.2f}" if sim_dist.jain_index is not None else "n.d."
+        real_jain = f"{real_dist.jain_index:.2f}" if real_dist.jain_index is not None else "n.d."
+        distribution_rows_html.append(
+            f"""
+            <tr class="fn-group-start">
+              <td rowspan="2" class="fn-name">{escape(name)}</td>
+              <td><span class="pill pill-sim">Simulatore</span></td>
+              <td class="num">{sim_dist.active_nodes}</td>
+              <td class="num">{_fmt_pct(sim_dist.top1_pct)}</td>
+              <td class="num">{_fmt_pct(sim_dist.top4_pct)}</td>
+              <td class="num">{sim_jain}</td>
+              <td>{_fmt_rank_profile(sim_dist)}</td>
+              <td rowspan="2" class="num">{tvd_html}</td>
+            </tr>
+            <tr>
+              <td><span class="pill pill-real">Reale</span></td>
+              <td class="num">{real_dist.active_nodes}</td>
+              <td class="num">{_fmt_pct(real_dist.top1_pct)}</td>
+              <td class="num">{_fmt_pct(real_dist.top4_pct)}</td>
+              <td class="num">{real_jain}</td>
+              <td>{_fmt_rank_profile(real_dist)}</td>
+            </tr>"""
+        )
+    return placement_rows_html, distribution_rows_html
 
 
 def _format_start_badge(warm_val: Any) -> str:
@@ -368,7 +467,7 @@ def _classify_request_status(row: dict[str, Any], cutoff_s: float) -> tuple[str,
     if row.get("success"):
         return "completed", "Completata"
     if row.get("http_status") == 429:
-        return "rejected", "Rifiutata (429)"
+        return "rejected", "Rifiutata"
     return "error", "Errore"
 
 
@@ -403,6 +502,428 @@ def _build_request_rows_html(arrivals: list[Any], rows: dict[int, dict[str, Any]
     return req_rows_html
 
 
+def _extract_scalable_ring_info(
+    scenario: Any,
+    sim_scaler: dict[str, Any] | None,
+    real_scaler: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Estrae i metadati del ring scalabile e delle regioni dallo scenario e dagli scaler."""
+    primary_name = getattr(scenario, "primary_region", "edge") if scenario is not None else "edge"
+    lb_mode = str(getattr(scenario, "load_balancer", "RoundRobin")) if scenario is not None else "RoundRobin"
+    primary_cfg = scenario.regions.get(primary_name) if scenario is not None else None
+    infra = getattr(primary_cfg, "infrastructure", None) if primary_cfg is not None else None
+    rings = list(getattr(infra, "rings", ())) if infra is not None else []
+
+    scalable_ring = None
+    static_nodes: list[tuple[str, str, int]] = []
+    for ring in rings:
+        scaling = getattr(ring, "scaling", None)
+        is_scalable = scaling is not None and (
+            getattr(scaling, "max_nodes", None) is None or scaling.max_nodes > len(ring.nodes)
+        )
+        if is_scalable and scalable_ring is None:
+            scalable_ring = ring
+        else:
+            for node in ring.nodes:
+                policy = str(getattr(node, "policy", "default") or "default")
+                static_nodes.append((node.name, policy, int(getattr(ring, "memory_mb", 512))))
+
+    if scalable_ring is not None:
+        ring_id = scalable_ring.id
+        ring_arch = str(scalable_ring.arch)
+        ring_cpus = float(scalable_ring.cpus)
+        ring_mem = int(scalable_ring.memory_mb)
+        initial_node_names = [n.name for n in scalable_ring.nodes]
+        min_nodes = int(scalable_ring.scaling.min_nodes)
+        max_nodes = int(scalable_ring.scaling.max_nodes or max(len(initial_node_names), 1))
+    else:
+        ring_id = "edge-x86"
+        ring_arch = "amd64"
+        ring_cpus = 2.0
+        ring_mem = 512
+        initial_node_names = [f"edge-{i}" for i in range(1, 6)]
+        min_nodes = 1
+        max_nodes = 10
+
+    sim_added = int((sim_scaler or {}).get("actuator", {}).get("scale_out_completed", 0))
+    sim_removed = int((sim_scaler or {}).get("actuator", {}).get("scale_in_completed", 0))
+    real_added = int((real_scaler or {}).get("actuator", {}).get("scale_out_completed", 0))
+    real_removed = int((real_scaler or {}).get("actuator", {}).get("scale_in_completed", 0))
+    scaler_mode = str((sim_scaler or real_scaler or {}).get("mode", "PPO")).upper()
+    interval_s = float((real_scaler or sim_scaler or {}).get("interval_s", 5.0))
+
+    remote_regions: list[tuple[str, list[str]]] = []
+    if scenario is not None:
+        for reg_name, reg_cfg in scenario.regions.items():
+            if reg_name == primary_name:
+                continue
+            r_infra = getattr(reg_cfg, "infrastructure", None)
+            r_nodes = [
+                n.name
+                for r in (getattr(r_infra, "rings", ()) if r_infra is not None else ())
+                for n in r.nodes
+            ]
+            remote_regions.append((reg_name, r_nodes))
+
+    return {
+        "primary_name": primary_name,
+        "lb_mode": lb_mode,
+        "ring_id": ring_id,
+        "ring_arch": ring_arch,
+        "ring_cpus": ring_cpus,
+        "ring_mem": ring_mem,
+        "initial_nodes": initial_node_names,
+        "min_nodes": min_nodes,
+        "max_nodes": max_nodes,
+        "sim_final_nodes": max(min_nodes, len(initial_node_names) + sim_added - sim_removed),
+        "real_final_nodes": max(min_nodes, len(initial_node_names) + real_added - real_removed),
+        "added_count": max(sim_added, real_added),
+        "scaler_mode": scaler_mode,
+        "interval_s": interval_s,
+        "static_nodes": static_nodes,
+        "remote_regions": remote_regions,
+    }
+
+
+def _svg_architecture_schematic(info: dict[str, Any]) -> str:
+    """Diagramma SVG dell'architettura Serverledge e della sua espansione dinamica."""
+    w, h = 980, 410
+    initial_nodes: list[str] = info["initial_nodes"]
+    added_count: int = info["added_count"]
+    static_nodes: list[tuple[str, str, int]] = info["static_nodes"]
+    remote_regions: list[tuple[str, list[str]]] = info["remote_regions"]
+
+    parts = [
+        f'<svg class="chart-svg" viewBox="0 0 {w} {h}" role="img" aria-label="Schema architetturale">',
+        "<defs>",
+        '<marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" /></marker>',
+        '<marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" /></marker>',
+        '<marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed" /></marker>',
+        "</defs>",
+    ]
+
+    # --- Fascia 1: Control Plane ---
+    parts.extend((
+        '<rect x="20" y="14" width="230" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" />',
+        '<text x="135" y="37" text-anchor="middle" class="svg-label-bold">Load Balancer</text>',
+        f'<text x="135" y="56" text-anchor="middle" class="svg-muted">{escape(info["lb_mode"])} · Consistent Hashing</text>',
+        '<rect x="360" y="14" width="250" height="58" rx="10" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5" />',
+        '<text x="485" y="37" text-anchor="middle" class="svg-label-bold">Zone Controller</text>',
+        f'<text x="485" y="56" text-anchor="middle" class="svg-muted">Policy {escape(info["scaler_mode"])} · Δ = {info["interval_s"]:.0f} s</text>',
+        '<rect x="720" y="14" width="240" height="58" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" />',
+        '<text x="840" y="37" text-anchor="middle" class="svg-label-bold">Infra Controller</text>',
+        f'<text x="840" y="56" text-anchor="middle" class="svg-muted">gRPC · min {info["min_nodes"]} / max {info["max_nodes"]} nodi</text>',
+        # Frecce control plane
+        '<line x1="250" y1="43" x2="354" y2="43" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />',
+        '<text x="302" y="35" text-anchor="middle" class="svg-axis">telemetria</text>',
+        '<line x1="610" y1="43" x2="714" y2="43" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)" />',
+        '<text x="662" y="35" text-anchor="middle" class="svg-axis">scale_out / in</text>',
+    ))
+
+    # --- Fascia 2: Regione primaria ---
+    parts.extend((
+        '<rect x="20" y="96" width="940" height="190" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />',
+        f'<text x="36" y="118" class="svg-label-bold">Regione primaria: {escape(info["primary_name"])}</text>',
+        # Freccia LB -> Regione primaria
+        '<line x1="135" y1="72" x2="135" y2="124" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />',
+    ))
+
+    # Ring scalabile (a sinistra dentro la regione primaria)
+    ring_w = 520 if static_nodes else 908
+    parts.extend((
+        f'<rect x="36" y="128" width="{ring_w}" height="144" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5" />',
+        f'<text x="50" y="149" class="svg-label-bold">Ring scalabile: {escape(info["ring_id"])} · {escape(info["ring_arch"])}</text>',
+        f'<text x="{36 + ring_w - 14}" y="149" text-anchor="end" class="svg-muted">'
+        f'{len(initial_nodes)} → {info["real_final_nodes"]} nodi · {info["ring_cpus"]:.0f} CPU · {info["ring_mem"]} MB</text>',
+        # Freccia Infra Controller -> Ring scalabile
+        f'<path d="M 840 72 L 840 86 L {36 + ring_w - 70} 86 L {36 + ring_w - 70} 124" '
+        'fill="none" stroke="#059669" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-green)" />',
+    ))
+
+    # Nodi iniziali (riga 1)
+    init_y = 164
+    chip_w = min(88, (ring_w - 28 - max(len(initial_nodes) - 1, 0) * 8) // max(len(initial_nodes), 1))
+    for i, node_name in enumerate(initial_nodes):
+        nx = 50 + i * (chip_w + 8)
+        parts.extend((
+            f'<rect x="{nx}" y="{init_y}" width="{chip_w}" height="38" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2" />',
+            f'<text x="{nx + chip_w / 2:.1f}" y="{init_y + 17}" text-anchor="middle" class="svg-label-bold">{escape(node_name)}</text>',
+            f'<text x="{nx + chip_w / 2:.1f}" y="{init_y + 31}" text-anchor="middle" class="svg-axis">iniziale</text>',
+        ))
+
+    # Nodi aggiunti dinamicamente (riga 2)
+    dyn_y = 216
+    if added_count > 0:
+        dyn_w = min(88, (ring_w - 28 - max(added_count - 1, 0) * 8) // added_count)
+        for i in range(added_count):
+            nx = 50 + i * (dyn_w + 8)
+            parts.extend((
+                f'<rect x="{nx}" y="{dyn_y}" width="{dyn_w}" height="38" rx="7" fill="#d1fae5" stroke="#059669" stroke-width="1.3" stroke-dasharray="4 2" />',
+                f'<text x="{nx + dyn_w / 2:.1f}" y="{dyn_y + 17}" text-anchor="middle" class="svg-label-bold">+auto-{i + 1}</text>',
+                f'<text x="{nx + dyn_w / 2:.1f}" y="{dyn_y + 31}" text-anchor="middle" class="svg-axis">scale-out</text>',
+            ))
+    else:
+        parts.append(
+            f'<text x="{50 + (ring_w - 28) / 2:.1f}" y="{dyn_y + 24}" text-anchor="middle" class="svg-muted">Nessun nodo aggiunto dinamicamente</text>'
+        )
+
+    # Nodi statici arm64 (a destra dentro la regione primaria)
+    if static_nodes:
+        sx = 574
+        sw = 370
+        parts.extend((
+            f'<rect x="{sx}" y="128" width="{sw}" height="144" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />',
+            f'<text x="{sx + 14}" y="149" class="svg-label-bold">Nodi statici arm64</text>',
+            f'<text x="{sx + sw - 14}" y="149" text-anchor="end" class="svg-muted">offloading locale e remoto</text>',
+        ))
+        # Posiziona fino a 5 nodi su 2 righe ordinate
+        coords: dict[str, tuple[float, float]] = {}
+        row1 = static_nodes[:3]
+        row2 = static_nodes[3:]
+        for idx, (nname, policy, mem_mb) in enumerate(row1):
+            bx = sx + 14 + idx * 116
+            by = 164
+            coords[nname] = (bx + 54, by + 38)
+            parts.extend((
+                f'<rect x="{bx}" y="{by}" width="108" height="38" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.1" />',
+                f'<text x="{bx + 54}" y="{by + 16}" text-anchor="middle" class="svg-label-bold">{escape(nname)}</text>',
+                f'<text x="{bx + 54}" y="{by + 30}" text-anchor="middle" class="svg-axis">{escape(policy)} · {mem_mb}M</text>',
+            ))
+        for idx, (nname, policy, mem_mb) in enumerate(row2):
+            bx = sx + 14 + idx * 176
+            by = 216
+            coords[nname] = (bx + 80, by + 38)
+            parts.extend((
+                f'<rect x="{bx}" y="{by}" width="160" height="38" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.1" />',
+                f'<text x="{bx + 80}" y="{by + 16}" text-anchor="middle" class="svg-label-bold">{escape(nname)}</text>',
+                f'<text x="{bx + 80}" y="{by + 30}" text-anchor="middle" class="svg-axis">{escape(policy)} · {mem_mb}M</text>',
+            ))
+        # Freccia orizzontale forwarder -> edge-worker se presenti
+        if "forwarder" in coords and "edge-worker" in coords:
+            parts.append(
+                f'<line x1="{sx + 300}" y1="202" x2="{sx + 270}" y2="214" '
+                'stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arr-purple)" />'
+            )
+
+    # --- Fascia 3: Regioni remote ---
+    if remote_regions:
+        ry = 316
+        r_count = len(remote_regions)
+        box_w = 290
+        gap = 40
+        total_w = r_count * box_w + (r_count - 1) * gap
+        start_x = (w - total_w) / 2
+        for idx, (rname, rnodes) in enumerate(remote_regions):
+            rx = start_x + idx * (box_w + gap)
+            node_text = ", ".join(rnodes) if rnodes else "-"
+            parts.extend((
+                f'<rect x="{rx:.1f}" y="{ry}" width="{box_w}" height="52" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4" />',
+                f'<text x="{rx + box_w / 2:.1f}" y="{ry + 22}" text-anchor="middle" class="svg-label-bold">Regione remota: {escape(rname)}</text>',
+                f'<text x="{rx + box_w / 2:.1f}" y="{ry + 40}" text-anchor="middle" class="svg-muted">{escape(node_text)}</text>',
+                f'<line x1="{rx + box_w / 2:.1f}" y1="286" x2="{rx + box_w / 2:.1f}" y2="{ry - 4}" '
+                'stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-purple)" />',
+            ))
+
+    # Legenda compatta in fondo
+    ly = h - 12
+    parts.extend((
+        f'<rect x="20" y="{ly - 10}" width="11" height="11" rx="2" fill="#dbeafe" stroke="#2563eb" />',
+        f'<text x="36" y="{ly}" class="svg-legend">Nodo iniziale</text>',
+        f'<rect x="148" y="{ly - 10}" width="11" height="11" rx="2" fill="#d1fae5" stroke="#059669" stroke-dasharray="3 2" />',
+        f'<text x="164" y="{ly}" class="svg-legend">Nodo aggiunto dallo scaler</text>',
+        f'<rect x="355" y="{ly - 10}" width="11" height="11" rx="2" fill="#f1f5f9" stroke="#64748b" />',
+        f'<text x="371" y="{ly}" class="svg-legend">Nodo statico arm64</text>',
+        f'<rect x="515" y="{ly - 10}" width="11" height="11" rx="2" fill="#f5f3ff" stroke="#7c3aed" />',
+        f'<text x="531" y="{ly}" class="svg-legend">Offloading remoto</text>',
+    ))
+
+    parts.append(_SVG_CLOSE)
+    return "".join(parts)
+
+
+def _svg_pool_evolution(
+    info: dict[str, Any],
+    cutoff_s: float,
+    sim_scaling_events: list[dict[str, Any]] | None,
+    real_scaler: dict[str, Any] | None,
+) -> str:
+    """Grafico SVG a gradini dell'evoluzione del numero di nodi nel ring scalabile."""
+    width, height = 980, 210
+    ml, mr, mt, mb = 54, 24, 28, 36
+    pw = width - ml - mr
+    ph = height - mt - mb
+    t_max = max(cutoff_s, 1.0)
+    y_max = max(info["max_nodes"], info["sim_final_nodes"], info["real_final_nodes"], 1) + 1
+    initial_n = len(info["initial_nodes"])
+
+    def _x(t: float) -> float:
+        return ml + (min(max(t, 0.0), t_max) / t_max) * pw
+
+    def _y(n: float) -> float:
+        return mt + ph * (1.0 - n / y_max)
+
+    # Costruisce la serie a gradini del simulatore dagli eventi NodeRegistered/NodeRemoved
+    sim_pts: list[tuple[float, int]] = [(0.0, initial_n)]
+    cur = initial_n
+    for ev in sorted(sim_scaling_events or [], key=lambda e: float(e["time_s"])):
+        t = float(ev["time_s"])
+        if t > t_max:
+            continue
+        sim_pts.append((t, cur))
+        cur = cur + 1 if ev["action"] == "scale_out" else max(info["min_nodes"], cur - 1)
+        sim_pts.append((t, cur))
+    sim_pts.append((t_max, cur))
+
+    # Costruisce la serie a gradini del sistema reale dagli step dello ZoneControllerDaemon
+    real_pts: list[tuple[float, int]] = [(0.0, initial_n)]
+    real_steps = (real_scaler or {}).get("steps") or []
+    interval_s = float((real_scaler or {}).get("interval_s", 5.0))
+    cur_r = initial_n
+    for step in real_steps:
+        action = str(step.get("action", "hold"))
+        outcome = str(step.get("outcome", ""))
+        if action not in {"scale_out", "scale_in"} or outcome not in {"accepted", "completed"}:
+            continue
+        t = float(step.get("decision_id", 1)) * interval_s
+        if t > t_max:
+            continue
+        real_pts.append((t, cur_r))
+        cur_r = cur_r + 1 if action == "scale_out" else max(info["min_nodes"], cur_r - 1)
+        real_pts.append((t, cur_r))
+    real_pts.append((t_max, cur_r))
+
+    parts = [
+        f'<svg class="chart-svg" viewBox="0 0 {width} {height}" role="img" aria-label="Evoluzione del pool scalabile">',
+        f'<rect x="{ml}" y="6" width="12" height="4" rx="2" fill="#2563eb" />',
+        f'<text x="{ml + 18}" y="12" class="svg-legend">Simulatore</text>',
+        f'<rect x="{ml + 104}" y="6" width="12" height="4" rx="2" fill="#f97316" />',
+        f'<text x="{ml + 122}" y="12" class="svg-legend">Reale</text>',
+        f'<line x1="{ml + 185}" y1="8" x2="{ml + 205}" y2="8" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 3" />',
+        f'<text x="{ml + 212}" y="12" class="svg-legend">Limiti min / max</text>',
+    ]
+
+    # Griglia Y
+    for n in range(0, y_max + 1, max(1, y_max // 5)):
+        yy = _y(n)
+        parts.extend((
+            f'<line x1="{ml}" y1="{yy:.1f}" x2="{width - mr}" y2="{yy:.1f}" class="svg-grid" />',
+            f'<text x="{ml - 8}" y="{yy + 4:.1f}" text-anchor="end" class="svg-axis">{n}</text>',
+        ))
+    # Griglia X
+    for i in range(6):
+        t = t_max * (i / 5)
+        xx = _x(t)
+        parts.append(f'<text x="{xx:.1f}" y="{height - 12}" text-anchor="middle" class="svg-axis">{t:.0f} s</text>')
+
+    # Linee di riferimento min e max
+    for label, val in (("min", info["min_nodes"]), ("max", info["max_nodes"])):
+        yy = _y(val)
+        parts.extend((
+            f'<line x1="{ml}" y1="{yy:.1f}" x2="{width - mr}" y2="{yy:.1f}" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5 4" />',
+            f'<text x="{width - mr - 4}" y="{yy - 4:.1f}" text-anchor="end" class="svg-axis">{label}={val}</text>',
+        ))
+
+    def _polyline(pts: list[tuple[float, int]], color: str, dashed: bool = False) -> str:
+        coords = " ".join(f"{_x(t):.1f},{_y(n):.1f}" for t, n in pts)
+        dash_attr = ' stroke-dasharray="6 3"' if dashed else ""
+        return f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.4"{dash_attr} />'
+
+    parts.append(_polyline(sim_pts, "#2563eb"))
+    if real_scaler is not None:
+        parts.append(_polyline(real_pts, "#f97316", dashed=True))
+
+    parts.append(_SVG_CLOSE)
+    return "".join(parts)
+
+
+def _render_architecture_section(
+    scenario: Any,
+    cutoff_s: float,
+    sim_scaler: dict[str, Any] | None,
+    real_scaler: dict[str, Any] | None,
+    sim_scaling_events: list[dict[str, Any]] | None,
+) -> str:
+    """Genera la sezione HTML con lo schema architetturale e l'evoluzione del pool."""
+    if scenario is None and sim_scaler is None and real_scaler is None:
+        return ""
+    info = _extract_scalable_ring_info(scenario, sim_scaler, real_scaler)
+    schematic_svg = _svg_architecture_schematic(info)
+    evolution_svg = _svg_pool_evolution(info, cutoff_s, sim_scaling_events, real_scaler)
+    return f"""
+    <section id="architecture" class="card">
+      <h2>Architettura ed evoluzione del cluster</h2>
+      <p class="card-desc">Topologia delle regioni, percorsi di offloading ed espansione dinamica del ring {escape(info["ring_id"])} da {len(info["initial_nodes"])} a {info["real_final_nodes"]} nodi durante l'esecuzione.</p>
+      {schematic_svg}
+      <h3 style="margin-top: 20px;">Evoluzione del pool scalabile nel tempo</h3>
+      <p class="card-desc">Numero di nodi attivi nel ring {escape(info["ring_id"])} dal tempo iniziale al cutoff t = {cutoff_s:.2f} s.</p>
+      {evolution_svg}
+    </section>
+"""
+
+
+def _render_scaler_section(sim_scaler: dict[str, Any] | None, real_scaler: dict[str, Any] | None) -> str:
+    """Genera la sezione HTML di confronto affiancato delle metriche dello scaler."""
+    if sim_scaler is None and real_scaler is None:
+        return ""
+
+    def _row(pill_cls: str, label: str, stats: dict[str, Any] | None) -> str:
+        if not stats:
+            return (
+                f'<tr><td><span class="pill {pill_cls}">{escape(label)}</span></td>'
+                '<td colspan="7" class="muted">Dati scaler non disponibili</td></tr>'
+            )
+        act = stats.get("actuator", {})
+        costs = stats.get("costs", {})
+        energy = costs.get("total_energy_kwh")
+        d_cost = costs.get("total_d_cost_req_s")
+        reward = costs.get("total_reward")
+        energy_s = f"{energy:.5f} kWh" if isinstance(energy, (int, float)) else "n.d."
+        d_s = f"{d_cost:.2f} req·s" if isinstance(d_cost, (int, float)) else "n.d."
+        rew_s = f"{reward:.3f}" if isinstance(reward, (int, float)) else "n.d."
+        return (
+            f'<tr>'
+            f'<td><span class="pill {pill_cls}">{escape(label)}</span></td>'
+            f'<td>{escape(str(stats.get("mode", "n.d.")))}</td>'
+            f'<td class="num">{stats.get("decisions", 0)}</td>'
+            f'<td class="num">{act.get("scale_out_requested", 0)} / {act.get("scale_out_completed", 0)}</td>'
+            f'<td class="num">{act.get("scale_in_requested", 0)} / {act.get("scale_in_completed", 0)}</td>'
+            f'<td class="num">{escape(energy_s)}</td>'
+            f'<td class="num">{escape(d_s)}</td>'
+            f'<td class="num">{escape(rew_s)}</td>'
+            f'</tr>'
+        )
+
+    return f"""
+    <section id="scaler" class="card">
+      <h2>Metriche Autoscaler</h2>
+      <p class="card-desc">Confronto delle decisioni di scaling, operazioni di scale-out e scale-in, energia consumata, costo di servizio D e reward accumulata nei due ambienti.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sistema</th>
+              <th>Modalità</th>
+              <th class="num">Decisioni</th>
+              <th class="num">Scale-out req/ok</th>
+              <th class="num">Scale-in req/ok</th>
+              <th class="num">Energia</th>
+              <th class="num">Costo D</th>
+              <th class="num">Reward totale</th>
+            </tr>
+          </thead>
+          <tbody>
+            {_row("pill-sim", "Simulatore", sim_scaler)}
+            {_row("pill-real", "Reale", real_scaler)}
+          </tbody>
+        </table>
+      </div>
+    </section>
+"""
+
+
 def render_html_report(
     *,
     scenario_path: Path,
@@ -413,8 +934,18 @@ def render_html_report(
     rows: dict[int, dict[str, Any]],
     simulated_outcomes: list[Any],
     real_outcomes: list[Any],
+    sim_scaler: dict[str, Any] | None = None,
+    real_scaler: dict[str, Any] | None = None,
+    scenario: Any = None,
+    sim_scaling_events: list[dict[str, Any]] | None = None,
 ) -> str:
     """Costruisce una pagina HTML autonoma con CSS e grafici SVG integrati."""
+    arch_section_html = _render_architecture_section(
+        scenario, cutoff_s, sim_scaler, real_scaler, sim_scaling_events,
+    )
+    arch_nav_link = '<a href="#architecture">Architettura</a>' if arch_section_html else ''
+    scaler_section_html = _render_scaler_section(sim_scaler, real_scaler)
+    scaler_nav_link = '<a href="#scaler">Autoscaler</a>' if scaler_section_html else ''
     sim_total = compute_metrics(simulated_outcomes)
     real_total = compute_metrics(real_outcomes)
     fn_names = sorted({item.function for item in arrivals})
@@ -440,7 +971,7 @@ def render_html_report(
     chart_nodes = _svg_node_distribution(node_counts)
 
     fn_rows_html = _build_fn_rows_html(fn_names, per_fn)
-    placement_rows_html = _build_placement_rows_html(fn_names, simulated_outcomes, real_outcomes)
+    placement_rows_html, distribution_rows_html = _build_placement_rows_html(fn_names, simulated_outcomes, real_outcomes)
     req_rows_html = _build_request_rows_html(arrivals, rows, cutoff_s)
     fn_filter_options = "".join(f'<option value="{escape(n)}">{escape(n)}</option>' for n in fn_names)
 
@@ -752,8 +1283,10 @@ def render_html_report(
       </div>
       <nav class="nav">
         <a href="#overview">Panoramica</a>
+        {arch_nav_link}
         <a href="#charts">Grafici</a>
         <a href="#summary">Riepilogo</a>
+        {scaler_nav_link}
         <a href="#functions">Per funzione</a>
         <a href="#placement">Placement &amp; Forward</a>
         <a href="#requests">Richieste reali</a>
@@ -780,7 +1313,7 @@ def render_html_report(
 
     <section class="kpi-grid" aria-label="Indicatori principali">
       <div class="kpi-card">
-        <div class="kpi-title">Completate (entro cutoff)</div>
+        <div class="kpi-title">Completate</div>
         <div class="kpi-pair">
           <span class="kpi-val sim">{sim_total.completed}</span>
           <span class="kpi-val real">{real_total.completed}</span>
@@ -820,7 +1353,7 @@ def render_html_report(
         <div class="kpi-sub"><span>Sim vs Reale</span>{_fmt_delta(sim_total.cold_pct, real_total.cold_pct, '%')}</div>
       </div>
     </section>
-
+    {arch_section_html}
     <section id="charts">
       <h2>Confronto grafico</h2>
       <div class="charts-grid">
@@ -830,7 +1363,7 @@ def render_html_report(
           {chart_outcomes}
         </div>
         <div class="card">
-          <h3>Nodi di esecuzione (sistema reale)</h3>
+          <h3>Nodi di esecuzione reali</h3>
           <p class="card-desc">Distribuzione delle invocazioni completate sui worker reali Serverledge.</p>
           {chart_nodes}
         </div>
@@ -904,7 +1437,7 @@ def render_html_report(
         </table>
       </div>
     </section>
-
+    {scaler_section_html}
     <section id="functions" class="card">
       <h2>Dettaglio per funzione</h2>
       <div class="table-wrap">
@@ -933,20 +1466,41 @@ def render_html_report(
     </section>
 
     <section id="placement" class="card">
-      <h2>Placement e forwarding (Simulatore vs Reale)</h2>
-      <p class="card-desc">Confronto dei nodi e delle regioni/aree su cui sono state eseguite le invocazioni completate entro il cutoff (evidenzia eventuali scelte diverse di offloading o discovery dinamico).</p>
+      <h2>Placement e forwarding</h2>
+      <p class="card-desc">Confronto dei nodi e della distribuzione del carico nel ring sulle invocazioni completate.</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Funzione</th>
-              <th>Simulatore (nodi / regioni)</th>
-              <th>Reale (nodi / aree)</th>
+              <th>Simulatore</th>
+              <th>Reale</th>
               <th>Esito routing</th>
             </tr>
           </thead>
           <tbody>
             {"".join(placement_rows_html)}
+          </tbody>
+        </table>
+      </div>
+      <h3 style="margin-top: 20px;">Distribuzione del carico nel ring</h3>
+      <p class="card-desc">Confronto per rank indipendente dai nomi dei nodi: nodi attivi, concentrazione sul nodo primario e sui primi 4 nodi, indice di Jain e distanza TVD tra i profili ordinati.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Funzione</th>
+              <th>Sistema</th>
+              <th class="num">Nodi attivi</th>
+              <th class="num">Quota #1</th>
+              <th class="num">Quota Top-4</th>
+              <th class="num">Indice Jain</th>
+              <th>Profilo rank</th>
+              <th class="num">Scarto TVD</th>
+            </tr>
+          </thead>
+          <tbody>
+            {"".join(distribution_rows_html)}
           </tbody>
         </table>
       </div>
@@ -963,7 +1517,7 @@ def render_html_report(
         <select id="req-status">
           <option value="">Tutti gli esiti</option>
           <option value="completed">Completate</option>
-          <option value="rejected">Rifiutate (429)</option>
+          <option value="rejected">Rifiutate</option>
           <option value="pending">Pendenti</option>
           <option value="error">Errori</option>
         </select>
@@ -983,7 +1537,7 @@ def render_html_report(
               <th>Nodo reale</th>
               <th>Area</th>
               <th class="num">HTTP</th>
-              <th>Esito (al cutoff)</th>
+              <th>Esito</th>
             </tr>
           </thead>
           <tbody>
