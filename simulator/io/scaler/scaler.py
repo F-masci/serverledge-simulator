@@ -25,7 +25,8 @@ from .ring import RingScalingConfig
 
 class ScalerMode(StrEnum):
     """Algoritmi di autoscaling selezionabili per una regione."""
-    NONE = 'None'            # Autoscaling disabilitato (topologia statica).
+    NONE = 'None'            # Autoscaling disabilitato (topologia statica, nessuna metrica scaler).
+    HOLD = 'Hold'            # Topologia statica (solo HOLD) con contabilizzazione di energia, D_t e reward.
     THRESHOLD = 'Threshold'  # Baseline deterministica a soglie di utilizzazione.
     PPO = 'PPO'              # Proximal Policy Optimization (Ray RLlib).
     DDQN = 'DDQN'            # Double DQN (non ancora implementato).

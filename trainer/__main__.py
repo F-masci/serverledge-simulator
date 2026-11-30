@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from .ppo import train_rllib_ppo
+from .report_html import render_training_html_report
 
 
 def _resolve_cli_path(path: Path) -> Path:
@@ -14,6 +15,15 @@ def _resolve_cli_path(path: Path) -> Path:
     if resolved != base_dir and not resolved.startswith(base_dir + os.sep):
         raise ValueError(f'Percorso fuori dalla directory consentita: {path}')
     return Path(resolved)
+
+
+def _detect_default_gpus() -> float:
+    """Rileva automaticamente la presenza di una GPU CUDA disponibile per PyTorch."""
+    try:
+        import torch
+        return 1.0 if torch.cuda.is_available() else 0.0
+    except Exception:
+        return 0.0
 
 
 def main() -> None:
@@ -26,14 +36,23 @@ def main() -> None:
     parser.add_argument('--max-steps', type=int, default=50, help='Passi Delta massimi per episodio (default: 50)')
     parser.add_argument('--max-arrivals', type=int, default=None, help='Limite arrivi esterni per episodio')
     parser.add_argument('--max-time', type=float, default=None, help='Orizzonte temporale episodio in secondi')
-    parser.add_argument('--workers', type=int, default=0, help='Numero di EnvRunner paralleli Ray (default: 0)')
-    parser.add_argument('--gpus', type=float, default=0.0, help='GPU per learner (es. 1.0 per CUDA, default: 0.0)')
+    parser.add_argument('--workers', type=int, default=4, help='Numero di EnvRunner paralleli Ray (default: 4)')
+    parser.add_argument('--gpus', type=float, default=None, help='GPU per learner (default: rilevamento automatico CUDA)')
     parser.add_argument('--checkpoint', type=Path, default=None, help='Directory in cui salvare il checkpoint RLlib')
+    parser.add_argument('--html', type=Path, default=None, help='Percorso del report HTML di addestramento (default: <checkpoint>/training_report.html)')
     parser.add_argument('--seed', type=int, default=None, help='Seed opzionale (default: seed dello scenario)')
     args = parser.parse_args()
 
+    gpus = _detect_default_gpus() if args.gpus is None else args.gpus
+    print(f"Avvio training PPO: workers={args.workers}, gpus={gpus}")
+
     scenario_path = _resolve_cli_path(args.scenario)
     checkpoint_dir = _resolve_cli_path(args.checkpoint) if args.checkpoint is not None else None
+    html_path = (
+        _resolve_cli_path(args.html)
+        if args.html is not None
+        else (checkpoint_dir / 'training_report.html' if checkpoint_dir is not None else None)
+    )
 
     result = train_rllib_ppo(
         scenario_path,
@@ -43,7 +62,7 @@ def main() -> None:
         max_time_s=args.max_time,
         max_steps=args.max_steps,
         num_env_runners=args.workers,
-        num_gpus_per_learner=args.gpus,
+        num_gpus_per_learner=gpus,
         checkpoint_dir=checkpoint_dir,
         seed=args.seed,
     )
@@ -54,8 +73,46 @@ def main() -> None:
             f"len_mean={row['episode_len_mean']} | "
             f"steps={row['num_env_steps_sampled_lifetime']}"
         )
+
+    base_dir = Path(os.path.realpath(os.getcwd()))
+    try:
+        rel_scenario = scenario_path.relative_to(base_dir)
+    except ValueError:
+        rel_scenario = scenario_path
+    ckpt_arg = result['checkpoint_path'] or (str(checkpoint_dir) if checkpoint_dir is not None else 'checkpoints/ppo_training')
+    try:
+        rel_ckpt = Path(ckpt_arg).relative_to(base_dir)
+    except ValueError:
+        rel_ckpt = Path(ckpt_arg)
+    arrivals_hint = args.max_arrivals if args.max_arrivals is not None else 2000
+    compare_cmd = (
+        f"./examples/comparison/compare.sh run --scenario {rel_scenario} "
+        f"--scaler-checkpoint {rel_ckpt} --arrivals {arrivals_hint} --no-build --down"
+    )
+
     if result['checkpoint_path'] is not None:
         print(f"Checkpoint salvato in: {result['checkpoint_path']}")
+
+    if html_path is not None:
+        html_content = render_training_html_report(
+            scenario_path=scenario_path,
+            checkpoint_path=result['checkpoint_path'],
+            region=args.region,
+            iterations=args.iterations,
+            workers=args.workers,
+            gpus=gpus,
+            max_steps=args.max_steps,
+            max_arrivals=args.max_arrivals,
+            duration_s=float(result.get('duration_s', 0.0)),
+            history=result['history'],
+            compare_command=compare_cmd,
+        )
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        html_path.write_text(html_content, encoding='utf-8')
+        print(f"Report HTML salvato in: {html_path}")
+
+    print("\nPer confrontare il nuovo agente RL con Serverledge reale:")
+    print(f"  {compare_cmd}")
 
 
 if __name__ == '__main__':

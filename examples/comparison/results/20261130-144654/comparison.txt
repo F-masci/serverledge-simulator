@@ -1,0 +1,25 @@
+Confronto a t = 143.098 s dall'inizio della traccia
+Invocazioni e latenza
+  Sistema     Arrivi  Completate  Rifiutate  Pendenti  Errori  Cold %  Risposta media  p95        Servizio medio
+  Simulatore    2000        1990          4         6       0  9.25%   0.461571 s      1.34587 s  0.395204 s
+  Reale         2000        1988          5         7       0  9.36%   0.483085 s      1.41726 s  0.399383 s
+
+Metriche Autoscaler (Simulatore vs Reale)
+  Sistema     Modalità  Decisioni  Scale-out (req/ok)  Scale-in (req/ok)  Energia      Costo D        Reward totale
+  Simulatore  PPO              29  5/5                 0/0                0.01162 kWh  962.17 req·s   -97.378
+  Reale       ppo              29  5/5                 0/0                0.01210 kWh  1012.91 req·s  -102.501
+
+Invocazioni per funzione
+  Funzione  Sistema     Arrivi  Completate  Rifiutate  Pendenti  Errori  Cold %  Risposta media  p95        Servizio medio
+  hello     Simulatore    1334        1328          3         3       0  8.96%   0.39811 s       1.09583 s  0.346137 s
+  hello     Reale         1334        1326          4         4       0  9.05%   0.418239 s      1.15097 s  0.349892 s
+  resize    Simulatore     666         662          1         3       0  9.82%   0.588878 s      1.67265 s  0.493636 s
+  resize    Reale          666         662          1         3       0  9.97%   0.612973 s      1.77191 s  0.498516 s
+
+Placement e forwarding per funzione (richieste completate entro cutoff)
+  Funzione  Simulatore (nodi / regioni)                                                                                                                                                                                                                Reale (nodi / aree)
+  hello     edge-2 [edge] ×481, edge-1 [edge] ×343, edge-x86-auto-1 [edge] ×331, edge-x86-auto-5 [edge] ×96, edge-4 [edge] ×38, edge-x86-auto-3 [edge] ×17, edge-3 [edge] ×15, edge-5 [edge] ×3, edge-x86-auto-4 [edge] ×2, edge-x86-auto-2 [edge] ×2  edge-4 [SIM_EDGE] ×487, SIM_EDGE-amd64-4 [SIM_EDGE] ×307, edge-1 [SIM_EDGE] ×228, edge-2 [SIM_EDGE] ×207, SIM_EDGE-amd64-1 [SIM_EDGE] ×64, edge-3 [SIM_EDGE] ×18, SIM_EDGE-amd64-2 [SIM_EDGE] ×11, edge-5 [SIM_EDGE] ×2, SIM_EDGE-amd64-5 [SIM_EDGE] ×1, SIM_EDGE-amd64-3 [SIM_EDGE] ×1
+  resize    edge-x86-auto-3 [edge] ×260, edge-1 [edge] ×207, edge-4 [edge] ×136, edge-x86-auto-5 [edge] ×21, edge-3 [edge] ×13, edge-2 [edge] ×11, edge-x86-auto-4 [edge] ×11, edge-5 [edge] ×3                                                        SIM_EDGE-amd64-5 [SIM_EDGE] ×236, SIM_EDGE-amd64-4 [SIM_EDGE] ×168, edge-1 [SIM_EDGE] ×126, edge-3 [SIM_EDGE] ×92, edge-5 [SIM_EDGE] ×31, edge-4 [SIM_EDGE] ×4, SIM_EDGE-amd64-2 [SIM_EDGE] ×4, edge-2 [SIM_EDGE] ×1
+
+Esito finale del replay reale: 1995/2000 riuscite.
+Report HTML salvato in: /home/fmasci/Projects/thesis/serverledge-simulator/examples/comparison/results/20261130-144654/report.html

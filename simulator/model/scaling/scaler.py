@@ -104,6 +104,17 @@ class Scaler:
         if config.mode is ScalerMode.NONE:
             return None
 
+        # Se la modalità è Hold, mantiene la topologia statica contabilizzando energia, D_t e reward.
+        if config.mode is ScalerMode.HOLD:
+            return HoldScaler(
+                config,
+                region=region,
+                ring_configs=ring_configs,
+                actuator_bindings=actuator_bindings,
+                seed=seed,
+                stream_id=stream_id,
+            )
+
         # Se la modalità è Threshold, crea la baseline deterministica
         if config.mode is ScalerMode.THRESHOLD:
             return ThresholdScaler(
@@ -152,7 +163,10 @@ class Scaler:
         )
         self._attached = True
         if schedule_steps:
-            ctx.engine.schedule(ctx.now, ScalerStepEvent(ctx=ctx, region=self._region))
+            # Allineato a `ZoneControllerDaemon` (wait_first=True): la prima decisione
+            # avviene al termine del primo intervallo completo [0, Delta].
+            self._has_pending_interval = True
+            ctx.engine.schedule_after(self._config.interval_s, ScalerStepEvent(ctx=ctx, region=self._region))
 
     def execute_command(
         self,
@@ -256,6 +270,33 @@ class Scaler:
 
     def __repr__(self) -> str:
         return f'<{type(self).__name__} region={self._region.name} mode={self.mode.value}>'
+
+
+class HoldScaler(Scaler):
+    """Scaler fittizio che esegue sempre HOLD, utile per misurare energia, D_t e reward a topologia statica."""
+
+    mode = ScalerMode.HOLD
+
+    def __init__(
+        self,
+        config: ScalerConfig,
+        *,
+        region: 'Region',
+        ring_configs: Mapping[str, RingScalingConfig] | None = None,
+        actuator_bindings: 'ActuatorBindings | None' = None,
+        seed: int = 12345,
+        stream_id: str | None = None,
+    ) -> None:
+        from scaler.core.policies import HoldOnlyPolicy
+
+        super().__init__(
+            config, region=region, policy=HoldOnlyPolicy(), ring_configs=ring_configs,
+            actuator_bindings=actuator_bindings,
+            seed=seed, stream_id=stream_id,
+        )
+
+    def _algorithm_metrics(self) -> dict[str, Any]:
+        return {'backend': 'hold'}
 
 
 class ThresholdScaler(Scaler):

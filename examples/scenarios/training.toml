@@ -1,0 +1,110 @@
+# Scenario di confronto a singola regione (`edge`), sola esecuzione locale (nessun offloading).
+# Pool iniziale omogeneo di 5 nodi amd64 (`edge-1..edge-5`), scalabile nell'intervallo [1, 10].
+# Pensato per addestramento PPO (`./train.sh`) e confronto 1:1 con il lab Serverledge in `examples/comparison/`.
+seed = 12345
+primary_region = "edge"
+load_balancer = "RoundRobin"
+load_balancer_resource_cache = true
+load_balancer_refresh_interval_s = 2.0
+
+[invocation]
+can_offload = false
+
+[scheduler.queue]
+capacity = 2
+
+[containers]
+idle_timeout = 2.0
+cleanup_interval = 1.0
+
+[containers.startup_times]
+"grussorusso/serverledge-python314" = 0.55
+
+[[functions]]
+name = "hello"
+first_arrival_time = 1.0
+code_load_time = 0.03
+runtime = "python314"
+memory_mb = 128
+cpu_demand = 1.0
+max_concurrency = 1
+supported_archs = ["amd64"]
+tag_pattern = "amd64*"
+arrival_rate = 9.0
+service_rate = 3.0
+
+[[functions]]
+name = "resize"
+first_arrival_time = 1.5
+code_load_time = 0.42
+runtime = "python314"
+memory_mb = 256
+cpu_demand = 0.5
+max_concurrency = 2
+supported_archs = ["amd64"]
+tag_pattern = "amd64*"
+arrival_rate = 4.5
+service_rate = 2.0
+
+# --- Autoscaler regionale sulla regione primaria: edge (SIM_EDGE) ---
+
+[regions.edge.scaler]
+mode = "PPO"
+interval_s = 5.0
+history_length = 1
+
+[regions.edge.scaler.reward]
+w_k = 1.0
+w_t = 1.0
+k_ref = 0.0003
+d_ref = 30.0
+timeout_penalty_s = 10.0
+
+[regions.edge.scaler.ppo]
+checkpoint_path = "checkpoints/ppo_training"
+deterministic = true
+hidden_sizes = [64, 64]
+learning_rate = 0.0003
+gamma = 0.99
+gae_lambda = 0.95
+clip_epsilon = 0.2
+value_coef = 0.5
+entropy_coef = 0.01
+rollout_steps = 200
+ppo_epochs = 4
+minibatch_size = 50
+training = false
+
+# --- Regione unica: edge (SIM_EDGE) ---
+# Pool scalabile: 5 nodi iniziali omogenei amd64, min=1, max=10.
+
+[[regions.edge.infrastructure.rings]]
+id = "edge-x86"
+arch = "amd64"
+machine_tag = "amd64"
+memory_mb = 512
+cpus = 2.0
+
+[regions.edge.infrastructure.rings.scaling]
+min_nodes = 1
+max_nodes = 10
+boot_time_s = 3.0
+shutdown_time_s = 0.0
+idle_power_w = 20.0
+max_power_w = 60.0
+boot_power_w = 45.0
+
+[[regions.edge.infrastructure.rings.nodes]]
+name = "edge-1"
+
+[[regions.edge.infrastructure.rings.nodes]]
+name = "edge-2"
+
+[[regions.edge.infrastructure.rings.nodes]]
+name = "edge-3"
+
+[[regions.edge.infrastructure.rings.nodes]]
+name = "edge-4"
+
+[[regions.edge.infrastructure.rings.nodes]]
+name = "edge-5"

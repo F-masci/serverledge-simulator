@@ -22,24 +22,35 @@ class ActionMaskingPPOTorchRLModule(DefaultPPOTorchRLModule):
       - 'action_mask': Box(0.0, 1.0, shape=(action_dim,), dtype=float32)
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        obs_space = kwargs.get('observation_space')
-        if obs_space is None and args:
-            obs_space = args[0]
-        if not isinstance(obs_space, spaces.Dict):
+    def __init__(
+        self,
+        *,
+        observation_space: spaces.Space | None = None,
+        action_space: spaces.Space | None = None,
+        inference_only: bool | None = None,
+        learner_only: bool = False,
+        model_config: dict[str, Any] | None = None,
+        catalog_class: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        if not isinstance(observation_space, spaces.Dict):
             raise ValueError(
                 'ActionMaskingPPOTorchRLModule richiede uno spazio osservazione gymnasium.spaces.Dict'
             )
-        if 'observations' not in obs_space.spaces or 'action_mask' not in obs_space.spaces:
+        if 'observations' not in observation_space.spaces or 'action_mask' not in observation_space.spaces:
             raise ValueError("Lo spazio osservazione deve contenere le chiavi 'observations' e 'action_mask'")
 
         # Passa al catalogo RLlib il solo spazio 'observations', poi ripristina il Dict in setup().
-        self._full_observation_space = obs_space
-        if 'observation_space' in kwargs:
-            kwargs['observation_space'] = obs_space['observations']
-        else:
-            args = (obs_space['observations'], *args[1:])
-        super().__init__(*args, **kwargs)
+        self._full_observation_space = observation_space
+        super().__init__(
+            observation_space=observation_space['observations'],
+            action_space=action_space,
+            inference_only=inference_only,
+            learner_only=learner_only,
+            model_config=model_config,
+            catalog_class=catalog_class,
+            **kwargs,
+        )
 
     @override(DefaultPPOTorchRLModule)
     def setup(self) -> None:

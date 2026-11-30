@@ -250,6 +250,7 @@ def main() -> None:
                         default=Path(__file__).resolve().parents[1] / "scenarios/validation.toml")
     parser.add_argument("--real-scaler", type=Path, help="File JSON delle metriche dello Zone Controller reale")
     parser.add_argument("--html", type=Path, help="Salva un report grafico HTML autonomo al percorso indicato")
+    parser.add_argument("--title", type=str, default="Confronto Serverledge", help="Titolo del report HTML")
     parser.add_argument("--open", action="store_true", help="Apri automaticamente il report HTML nel browser")
     args = parser.parse_args()
 
@@ -298,6 +299,7 @@ def main() -> None:
             real_scaler=real_scaler,
             scenario=scenario,
             sim_scaling_events=sim_scaling_events,
+            report_title=args.title,
         )
         html_path.parent.mkdir(parents=True, exist_ok=True)
         html_path.write_text(html_content, encoding="utf-8")

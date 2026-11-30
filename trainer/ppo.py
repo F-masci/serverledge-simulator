@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import time
+import warnings
 from pathlib import Path
 from typing import Any
 
+import ray
 from ray.rllib.algorithms.ppo import PPOConfig as RLlibPPOConfig
 from ray.rllib.core.rl_module.default_model_config import DefaultModelConfig
 from ray.rllib.core.rl_module.rl_module import RLModuleSpec
@@ -32,8 +36,13 @@ def build_rllib_ppo_config(
     scaler_cfg = region_cfg.scaler if region_cfg.scaler is not None else loaded.scaler
     ppo_cfg = scaler_cfg.ppo
 
+    # Se lo scenario proviene da file, passa il percorso stringa ai worker Ray invece dell'oggetto
+    # serializzato per evitare di depositarlo nell'object store (avviso Ray core_worker).
+    scenario_ref: Scenario | str = (
+        scenario if isinstance(scenario, Scenario) else str(Path(scenario).resolve())
+    )
     env_config: dict[str, Any] = {
-        'scenario': loaded,
+        'scenario': scenario_ref,
         'region': target_region,
         'max_arrivals': max_arrivals,
         'max_time_s': max_time_s,
@@ -43,6 +52,10 @@ def build_rllib_ppo_config(
 
     return (
         RLlibPPOConfig()
+        .api_stack(
+            enable_rl_module_and_learner=True,
+            enable_env_runner_and_connector_v2=True,
+        )
         .environment(ServerledgeScalingEnv, env_config=env_config)
         .framework('torch')
         .rl_module(
@@ -91,17 +104,30 @@ def train_rllib_ppo(
     Restituisce un dizionario con la cronologia delle metriche RLlib, il modulo PyTorch
     addestrato (`module`) e l'eventuale percorso del checkpoint salvato (`checkpoint_path`).
     """
-    config = build_rllib_ppo_config(
-        scenario,
-        region=region,
-        max_arrivals=max_arrivals,
-        max_time_s=max_time_s,
-        max_steps=max_steps,
-        num_env_runners=num_env_runners,
-        num_gpus_per_learner=num_gpus_per_learner,
-        seed=seed,
-    )
-    algo = config.build_algo()
+    if not ray.is_initialized():
+        ray.init(
+            ignore_reinit_error=True,
+            include_dashboard=False,
+            logging_level=logging.ERROR,
+            log_to_driver=False,
+        )
+    # Silenzia i warning informativi interni di Ray RLlib sul nuovo API stack.
+    logging.getLogger('ray.rllib').setLevel(logging.ERROR)
+
+    started_at = time.perf_counter()
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message='.*new API stack.*')
+        config = build_rllib_ppo_config(
+            scenario,
+            region=region,
+            max_arrivals=max_arrivals,
+            max_time_s=max_time_s,
+            max_steps=max_steps,
+            num_env_runners=num_env_runners,
+            num_gpus_per_learner=num_gpus_per_learner,
+            seed=seed,
+        )
+        algo = config.build_algo()
     history: list[dict[str, Any]] = []
     saved_path: str | None = None
     try:
@@ -111,6 +137,8 @@ def train_rllib_ppo(
             history.append({
                 'training_iteration': result.get('training_iteration'),
                 'episode_return_mean': env_runners.get('episode_return_mean'),
+                'episode_return_min': env_runners.get('episode_return_min'),
+                'episode_return_max': env_runners.get('episode_return_max'),
                 'episode_len_mean': env_runners.get('episode_len_mean'),
                 'num_env_steps_sampled_lifetime': result.get('num_env_steps_sampled_lifetime'),
             })
@@ -125,4 +153,5 @@ def train_rllib_ppo(
         'history': history,
         'module': module,
         'checkpoint_path': saved_path,
+        'duration_s': time.perf_counter() - started_at,
     }

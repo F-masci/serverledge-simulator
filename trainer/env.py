@@ -67,7 +67,17 @@ class ServerledgeScalingEnv(gym.Env):
         scaler_cfg = region_cfg.scaler if region_cfg.scaler is not None else self._base_scenario.scaler
         if not scaler_cfg.is_enabled:
             scaler_cfg = ScalerConfig(mode=ScalerMode.PPO)
-            self._base_scenario = replace(self._base_scenario, scaler=scaler_cfg)
+            self._base_scenario = self._copy_scenario(self._base_scenario, scaler=scaler_cfg)
+        # In addestramento le azioni arrivano da RLlib: ignora l'eventuale checkpoint_path di output
+        # così da non fallire prima che il checkpoint venga creato.
+        if scaler_cfg.ppo.checkpoint_path is not None:
+            scaler_cfg = replace(scaler_cfg, ppo=replace(scaler_cfg.ppo, checkpoint_path=None))
+            if region_cfg.scaler is not None:
+                updated_regions = dict(self._base_scenario.regions)
+                updated_regions[self._region_name] = replace(region_cfg, scaler=scaler_cfg)
+                self._base_scenario = self._copy_scenario(self._base_scenario, regions=updated_regions)
+            else:
+                self._base_scenario = self._copy_scenario(self._base_scenario, scaler=scaler_cfg)
         self._scaler_config = scaler_cfg
 
         self._max_arrivals: int | None = cfg.get('max_arrivals')
@@ -221,27 +231,36 @@ class ServerledgeScalingEnv(gym.Env):
         }
         return self._make_obs(interval.feature_vector, mask), float(interval.reward), terminated, truncated, info
 
-    def _scenario_with_seed(self, seed: int) -> Scenario:
-        """Restituisce una copia dello scenario con il seed aggiornato e nuovi flussi PRNG."""
-        if seed == self._base_scenario.seed:
-            return self._base_scenario
-        base = self._base_scenario
+    @staticmethod
+    def _copy_scenario(
+        base: Scenario,
+        *,
+        seed: int | None = None,
+        scaler: ScalerConfig | None = None,
+        regions: Mapping[str, Any] | None = None,
+    ) -> Scenario:
+        """Crea una copia dello scenario preservando tutti i campi e rigenerando i sampler."""
         functions = [
             replace(fn, sampler=None) for fn in base.function_registry.values()
         ]
-        # Ricrea lo scenario preservando esattamente regioni, scaler, load balancer e container.
         new_scenario = object.__new__(Scenario)
-        object.__setattr__(new_scenario, 'seed', seed)
+        object.__setattr__(new_scenario, 'seed', base.seed if seed is None else seed)
         object.__setattr__(new_scenario, 'load_balancer', base.load_balancer)
         object.__setattr__(new_scenario, 'load_balancer_replicas', base.load_balancer_replicas)
         object.__setattr__(new_scenario, 'load_balancer_resource_cache', base.load_balancer_resource_cache)
         object.__setattr__(new_scenario, 'load_balancer_refresh_interval_s', base.load_balancer_refresh_interval_s)
-        object.__setattr__(new_scenario, 'scaler', base.scaler)
+        object.__setattr__(new_scenario, 'scaler', base.scaler if scaler is None else scaler)
         object.__setattr__(new_scenario, 'scheduler', base.scheduler)
         object.__setattr__(new_scenario, 'containers', base.containers)
         object.__setattr__(new_scenario, 'primary_region', base.primary_region)
-        object.__setattr__(new_scenario, 'regions', base.regions)
+        object.__setattr__(new_scenario, 'regions', base.regions if regions is None else regions)
         object.__setattr__(new_scenario, 'invocation', base.invocation)
         registry = new_scenario._register_functions(functions)
         object.__setattr__(new_scenario, 'function_registry', dict(registry))
         return new_scenario
+
+    def _scenario_with_seed(self, seed: int) -> Scenario:
+        """Restituisce una copia dello scenario con il seed aggiornato e nuovi flussi PRNG."""
+        if seed == self._base_scenario.seed:
+            return self._base_scenario
+        return self._copy_scenario(self._base_scenario, seed=seed)

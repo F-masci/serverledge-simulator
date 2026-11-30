@@ -1,0 +1,73 @@
+Riepilogo simulazione
+  Scenario        /home/fmasci/Projects/thesis/serverledge-simulator/examples/scenarios/training.toml
+  Replica         32dd1c508cd3475fb3c40d92af497dcd
+  Esito           Terminata
+  Tempo simulato  143.098 s
+
+Invocazioni
+  Arrivi                       2000
+  Accettate                    1992 (99.60%)
+  Completate                   1986
+  Rifiutate                    8 (0.40%)
+  Pendenti                     6
+    In esecuzione              6
+    In coda                    0
+    In transito                0
+  Accodate durante la replica  0
+  Lunghezza media / max coda   0 / 0
+  Tasso di offload             0.00%
+  Throughput                   13.88 req/s
+
+Motivi di rifiuto
+  out_of_resources  8
+
+Tempi e latenze
+  Risposta media             0.466911 s
+    Min                      5.8688e-05 s
+    p50                      0.325553 s
+    p90                      1.05677 s
+    p95                      1.33987 s
+    p99                      2.03551 s
+    Max                      3.59124 s
+  Servizio medio             0.395723 s
+  Attesa in coda media       n.d.
+  Latenza di rete media      0 s
+  Creazione container media  0.73 s
+
+Container
+  Cold start                       195 (9.79%)
+  Warm start                       1797 (90.21%)
+  Invocazioni senza container      0
+  In creazione                     0
+  Occupati                         5
+  Inattivi                         8
+  Creati                           195
+  Creazioni fallite                0
+  Rimossi                          182
+    Scaduti (TTL)                  140
+    Evictati (RAM)                 42
+  Attivazioni medie per container  8.8
+  Permanenza media in idle         0.532726 s
+
+Invocazioni per funzione
+  Funzione  Arrivi  Completate  Rifiutate  Pendenti  Cold %  Risposta media  p95
+  hello       1334        1325          6         3  9.04%   0.399113 s      1.07752 s
+  resize       666         661          2         3  11.30%  0.602815 s      1.68234 s
+
+Invocazioni per regione
+  Regione          Modalità  Nodi  Arrivi esterni  Completate  Rifiutate  CPU media  RAM busy
+  edge (primaria)  simulata    10            2000        1986          8  25.42%     22.06%
+
+Metriche per ring
+  Regione  Ring      Nodi  Accettate  Rifiutate  Cold %  CPU media  RAM busy  Bilanc.  Risposta media
+  edge     edge-x86    10       1992          0  9.79%   25.42%     22.06%    2.771    0.466911 s
+
+Topologia e capacità
+  Nodi attivi (correnti / media)  10 / 9.371
+  Eventi di scaling (out / in)    5 / 0
+  CPU·s allocati                  2682
+  RAM·s allocati (MB·s)           6.866e+05
+
+Autoscaling regionale
+  Regione  Algoritmo  Decisioni  Out/In  Energia      Costo D_t   Reward tot.  Backend
+  edge     PPO               28  5/0     0.01151 kWh  1011 req·s  -72.06       ray.rllib

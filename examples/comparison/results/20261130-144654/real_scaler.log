@@ -1,0 +1,32 @@
+2026-11-30 14:47:06,314	WARNING rl_module.py:463 -- DeprecationWarning: `RLModule(config=[RLModuleConfig object])` has been deprecated. Use `RLModule(observation_space=.., action_space=.., inference_only=.., model_config=.., catalog_class=..)` instead. This will raise an error in the future!
+2026-11-30 14:47:06,319 INFO Avvio ZoneControllerDaemon (region=SIM_EDGE, rings={'amd64': '127.0.0.1:50051'}, policy=ppo, interval=5.00s)
+2026-11-30 14:47:11,335 INFO [ZoneController][SIM_EDGE] decision=1 action=scale_out ring=amd64 outcome=accepted node=SIM_EDGE-amd64-1 reward=-7.4097 k_cost=0.000139 d_cost=73.958
+2026-11-30 14:47:16,331 INFO [ZoneController][SIM_EDGE] decision=2 action=scale_out ring=amd64 outcome=accepted node=SIM_EDGE-amd64-2 reward=-2.8031 k_cost=0.000253 d_cost=27.778
+2026-11-30 14:47:21,340 INFO [ZoneController][SIM_EDGE] decision=3 action=scale_out ring=amd64 outcome=accepted node=SIM_EDGE-amd64-3 reward=-2.7609 k_cost=0.000282 d_cost=27.327
+2026-11-30 14:47:26,331 INFO [ZoneController][SIM_EDGE] decision=4 action=scale_out ring=amd64 outcome=accepted node=SIM_EDGE-amd64-4 reward=-3.6680 k_cost=0.000392 d_cost=36.288
+2026-11-30 14:47:31,332 INFO [ZoneController][SIM_EDGE] decision=5 action=scale_out ring=amd64 outcome=accepted node=SIM_EDGE-amd64-5 reward=-3.4000 k_cost=0.000475 d_cost=33.525
+2026-11-30 14:47:36,330 INFO [ZoneController][SIM_EDGE] decision=6 action=hold ring=- outcome=completed node=- reward=-3.6702 k_cost=0.000517 d_cost=36.186
+2026-11-30 14:47:41,330 INFO [ZoneController][SIM_EDGE] decision=7 action=hold ring=- outcome=completed node=- reward=-2.4609 k_cost=0.000361 d_cost=24.248
+2026-11-30 14:47:46,478 INFO [ZoneController][SIM_EDGE] decision=8 action=hold ring=- outcome=completed node=- reward=-3.1807 k_cost=0.000458 d_cost=31.350
+2026-11-30 14:47:51,330 INFO [ZoneController][SIM_EDGE] decision=9 action=hold ring=- outcome=completed node=- reward=-3.4566 k_cost=0.000472 d_cost=34.094
+2026-11-30 14:47:56,335 INFO [ZoneController][SIM_EDGE] decision=10 action=hold ring=- outcome=completed node=- reward=-2.5195 k_cost=0.000431 d_cost=24.765
+2026-11-30 14:48:01,339 INFO [ZoneController][SIM_EDGE] decision=11 action=hold ring=- outcome=completed node=- reward=-4.0708 k_cost=0.000375 d_cost=40.333
+2026-11-30 14:48:06,329 INFO [ZoneController][SIM_EDGE] decision=12 action=hold ring=- outcome=completed node=- reward=-2.9235 k_cost=0.000388 d_cost=28.847
+2026-11-30 14:48:11,332 INFO [ZoneController][SIM_EDGE] decision=13 action=hold ring=- outcome=completed node=- reward=-3.5027 k_cost=0.000486 d_cost=34.541
+2026-11-30 14:48:16,339 INFO [ZoneController][SIM_EDGE] decision=14 action=hold ring=- outcome=completed node=- reward=-3.6142 k_cost=0.000487 d_cost=35.655
+2026-11-30 14:48:21,342 INFO [ZoneController][SIM_EDGE] decision=15 action=hold ring=- outcome=completed node=- reward=-3.0034 k_cost=0.000431 d_cost=29.604
+2026-11-30 14:48:26,480 INFO [ZoneController][SIM_EDGE] decision=16 action=hold ring=- outcome=completed node=- reward=-3.9213 k_cost=0.000400 d_cost=38.813
+2026-11-30 14:48:31,338 INFO [ZoneController][SIM_EDGE] decision=17 action=hold ring=- outcome=completed node=- reward=-3.4944 k_cost=0.000499 d_cost=34.445
+2026-11-30 14:48:36,494 INFO [ZoneController][SIM_EDGE] decision=18 action=hold ring=- outcome=completed node=- reward=-3.8833 k_cost=0.000544 d_cost=38.289
+2026-11-30 14:48:41,339 INFO [ZoneController][SIM_EDGE] decision=19 action=hold ring=- outcome=completed node=- reward=-2.2844 k_cost=0.000377 d_cost=22.468
+2026-11-30 14:48:46,424 INFO [ZoneController][SIM_EDGE] decision=20 action=hold ring=- outcome=completed node=- reward=-3.8505 k_cost=0.000396 d_cost=38.110
+2026-11-30 14:48:51,340 INFO [ZoneController][SIM_EDGE] decision=21 action=hold ring=- outcome=completed node=- reward=-3.3533 k_cost=0.000341 d_cost=33.192
+2026-11-30 14:48:56,340 INFO [ZoneController][SIM_EDGE] decision=22 action=hold ring=- outcome=completed node=- reward=-4.3005 k_cost=0.000375 d_cost=42.630
+2026-11-30 14:49:01,330 INFO [ZoneController][SIM_EDGE] decision=23 action=hold ring=- outcome=completed node=- reward=-3.0519 k_cost=0.000430 d_cost=30.089
+2026-11-30 14:49:06,394 INFO [ZoneController][SIM_EDGE] decision=24 action=hold ring=- outcome=completed node=- reward=-4.5341 k_cost=0.000436 d_cost=44.905
+2026-11-30 14:49:11,339 INFO [ZoneController][SIM_EDGE] decision=25 action=hold ring=- outcome=completed node=- reward=-4.1152 k_cost=0.000439 d_cost=40.713
+2026-11-30 14:49:16,331 INFO [ZoneController][SIM_EDGE] decision=26 action=hold ring=- outcome=completed node=- reward=-3.9311 k_cost=0.000444 d_cost=38.867
+2026-11-30 14:49:21,342 INFO [ZoneController][SIM_EDGE] decision=27 action=hold ring=- outcome=completed node=- reward=-3.0260 k_cost=0.000598 d_cost=29.662
+2026-11-30 14:49:26,500 INFO [ZoneController][SIM_EDGE] decision=28 action=hold ring=- outcome=completed node=- reward=-3.1483 k_cost=0.000401 d_cost=31.082
+2026-11-30 14:49:31,332 INFO [ZoneController][SIM_EDGE] decision=29 action=hold ring=- outcome=completed node=- reward=-3.1618 k_cost=0.000470 d_cost=31.149
+2026-11-30 14:49:31,339 INFO Ricevuto segnale 15, arresto ZoneControllerDaemon...

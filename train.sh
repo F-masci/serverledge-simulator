@@ -4,8 +4,8 @@ set -euo pipefail
 # Avvia l'addestramento dello scaler PPO (Gymnasium + Ray RLlib) attivando automaticamente l'ambiente Conda.
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_SCENARIO="examples/scenarios/autoscaling.toml"
-DEFAULT_CHECKPOINT="checkpoints/ppo"
+DEFAULT_SCENARIO="examples/scenarios/training.toml"
+DEFAULT_CHECKPOINT="checkpoints/ppo_training"
 
 # Determina il nome predefinito dell'ambiente Conda da environment.yml, se presente.
 detect_default_env() {
@@ -76,8 +76,8 @@ Opzioni principali di python -m trainer:
   --max-steps N         Passi Delta massimi per episodio (default: 50)
   --max-arrivals N      Limite arrivi esterni per episodio
   --max-time SEC        Orizzonte temporale episodio in secondi
-  --workers N           Numero di EnvRunner paralleli Ray (default: 0)
-  --gpus G              GPU per learner (es. 1.0 per CUDA, default: 0.0)
+  --workers N           Numero di EnvRunner paralleli Ray (default: 4)
+  --gpus G              GPU per learner (default: rilevamento automatico CUDA)
   --checkpoint DIR      Directory in cui salvare il checkpoint RLlib
   --seed SEED           Seed opzionale (default: seed dello scenario)
 
@@ -133,12 +133,26 @@ fi
 # Risolve eventuali percorsi scenario relativi prima di spostarsi nella root.
 if [[ ${#TRAIN_ARGS[@]} -eq 0 ]]; then
   TRAIN_ARGS=("$DEFAULT_SCENARIO" --checkpoint "$DEFAULT_CHECKPOINT")
-elif [[ "${TRAIN_ARGS[0]}" == -* ]]; then
-  TRAIN_ARGS=("$DEFAULT_SCENARIO" "${TRAIN_ARGS[@]}")
-elif [[ -f "${TRAIN_ARGS[0]}" ]]; then
-  TRAIN_ARGS[0]="$(realpath -- "${TRAIN_ARGS[0]}")"
+else
+  if [[ "${TRAIN_ARGS[0]}" == -* ]]; then
+    TRAIN_ARGS=("$DEFAULT_SCENARIO" "${TRAIN_ARGS[@]}")
+  elif [[ -f "${TRAIN_ARGS[0]}" ]]; then
+    TRAIN_ARGS[0]="$(realpath -- "${TRAIN_ARGS[0]}")"
+  fi
+  has_checkpoint=0
+  for arg in "${TRAIN_ARGS[@]}"; do
+    if [[ "$arg" == "--checkpoint" || "$arg" == --checkpoint=* ]]; then
+      has_checkpoint=1
+      break
+    fi
+  done
+  if [[ "$has_checkpoint" -eq 0 ]]; then
+    TRAIN_ARGS+=(--checkpoint "$DEFAULT_CHECKPOINT")
+  fi
 fi
 
 cd -- "$ROOT_DIR"
+export RAY_AUTH_MODE="${RAY_AUTH_MODE:-disabled}"
+export PYTHONWARNINGS="${PYTHONWARNINGS:-ignore::DeprecationWarning:ray.rllib.core.rl_module.rl_module}"
 activate_conda_env "$CONDA_ENV_NAME"
 exec python -m trainer "${TRAIN_ARGS[@]}"

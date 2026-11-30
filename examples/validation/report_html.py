@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -61,6 +62,23 @@ def _fmt_pct(value: float | None) -> str:
 
 
 _SVG_CLOSE = "</svg>"
+_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "serverledge-logo.png"
+_FAVICON_URI = (
+    "data:image/svg+xml,"
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E"
+    "%3Crect width='64' height='64' rx='14' fill='%233170c2'/%3E"
+    "%3Ctext x='32' y='47' text-anchor='middle' font-family='Georgia,serif' "
+    "font-size='44' font-weight='700' fill='%23f5934c'%3E%CE%BB%3C/text%3E"
+    "%3C/svg%3E"
+)
+
+
+def _logo_img_html() -> str:
+    """Restituisce il tag <img> con il logo ServerlEdge incorporato in base64 (o fallback testuale)."""
+    if _LOGO_PATH.is_file():
+        encoded = b64encode(_LOGO_PATH.read_bytes()).decode("ascii")
+        return f'<img src="data:image/png;base64,{encoded}" alt="ServerlEdge" class="brand-logo" />'
+    return '<span class="brand-dot"></span>'
 
 
 def _delta_class(diff: float, neutral_threshold: float) -> str:
@@ -536,6 +554,7 @@ def _extract_scalable_ring_info(
         initial_node_names = [n.name for n in scalable_ring.nodes]
         min_nodes = int(scalable_ring.scaling.min_nodes)
         max_nodes = int(scalable_ring.scaling.max_nodes or max(len(initial_node_names), 1))
+        boot_time_s = float(scalable_ring.scaling.boot_time_s)
     else:
         ring_id = "edge-x86"
         ring_arch = "amd64"
@@ -544,6 +563,7 @@ def _extract_scalable_ring_info(
         initial_node_names = [f"edge-{i}" for i in range(1, 6)]
         min_nodes = 1
         max_nodes = 10
+        boot_time_s = 3.0
 
     sim_added = int((sim_scaler or {}).get("actuator", {}).get("scale_out_completed", 0))
     sim_removed = int((sim_scaler or {}).get("actuator", {}).get("scale_in_completed", 0))
@@ -575,6 +595,7 @@ def _extract_scalable_ring_info(
         "initial_nodes": initial_node_names,
         "min_nodes": min_nodes,
         "max_nodes": max_nodes,
+        "boot_time_s": boot_time_s,
         "sim_final_nodes": max(min_nodes, len(initial_node_names) + sim_added - sim_removed),
         "real_final_nodes": max(min_nodes, len(initial_node_names) + real_added - real_removed),
         "added_count": max(sim_added, real_added),
@@ -777,17 +798,19 @@ def _svg_pool_evolution(
         sim_pts.append((t, cur))
     sim_pts.append((t_max, cur))
 
-    # Costruisce la serie a gradini del sistema reale dagli step dello ZoneControllerDaemon
+    # Costruisce la serie a gradini del sistema reale dagli step dello ZoneControllerDaemon.
+    # Per lo scale-out somma il `boot_time_s` così l'istante corrisponde al nodo pronto (come NodeRegistered).
     real_pts: list[tuple[float, int]] = [(0.0, initial_n)]
     real_steps = (real_scaler or {}).get("steps") or []
     interval_s = float((real_scaler or {}).get("interval_s", 5.0))
+    boot_s = float(info.get("boot_time_s", 0.0))
     cur_r = initial_n
     for step in real_steps:
         action = str(step.get("action", "hold"))
         outcome = str(step.get("outcome", ""))
         if action not in {"scale_out", "scale_in"} or outcome not in {"accepted", "completed"}:
             continue
-        t = float(step.get("decision_id", 1)) * interval_s
+        t = float(step.get("decision_id", 1)) * interval_s + (boot_s if action == "scale_out" else 0.0)
         if t > t_max:
             continue
         real_pts.append((t, cur_r))
@@ -826,14 +849,15 @@ def _svg_pool_evolution(
             f'<text x="{width - mr - 4}" y="{yy - 4:.1f}" text-anchor="end" class="svg-axis">{label}={val}</text>',
         ))
 
-    def _polyline(pts: list[tuple[float, int]], color: str, dashed: bool = False) -> str:
+    def _polyline(pts: list[tuple[float, int]], color: str) -> str:
         coords = " ".join(f"{_x(t):.1f},{_y(n):.1f}" for t, n in pts)
-        dash_attr = ' stroke-dasharray="6 3"' if dashed else ""
-        return f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.4"{dash_attr} />'
+        return f'<polyline points="{coords}" fill="none" stroke="{color}" stroke-width="2.4" stroke-linejoin="round" />'
 
     parts.append(_polyline(sim_pts, "#2563eb"))
     if real_scaler is not None:
-        parts.append(_polyline(real_pts, "#f97316", dashed=True))
+        parts.append(_polyline(real_pts, "#f97316"))
+        for t, n in real_pts[1:-1:2]:
+            parts.append(f'<circle cx="{_x(t):.1f}" cy="{_y(n):.1f}" r="3.2" fill="#f97316" />')
 
     parts.append(_SVG_CLOSE)
     return "".join(parts)
@@ -938,6 +962,7 @@ def render_html_report(
     real_scaler: dict[str, Any] | None = None,
     scenario: Any = None,
     sim_scaling_events: list[dict[str, Any]] | None = None,
+    report_title: str = "Confronto Serverledge",
 ) -> str:
     """Costruisce una pagina HTML autonoma con CSS e grafici SVG integrati."""
     arch_section_html = _render_architecture_section(
@@ -980,7 +1005,8 @@ def render_html_report(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Validazione Serverledge — {escape(scenario_path.name)}</title>
+  <title>{escape(report_title)} — {escape(scenario_path.name)}</title>
+  <link rel="icon" type="image/svg+xml" href="{_FAVICON_URI}" />
   <style>
     :root {{
       --bg: #f8fafc;
@@ -1036,6 +1062,20 @@ def render_html_report(
       height: 10px;
       border-radius: 999px;
       background: linear-gradient(135deg, var(--sim), var(--real));
+    }}
+    .brand-logo {{
+      height: 26px;
+      width: auto;
+      display: block;
+    }}
+    .brand-sep {{
+      color: var(--border);
+      font-weight: 400;
+    }}
+    .brand-sub {{
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.9rem;
     }}
     .nav {{
       display: flex;
@@ -1278,8 +1318,9 @@ def render_html_report(
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-dot"></span>
-        <span>Serverledge Validation Report</span>
+        {_logo_img_html()}
+        <span class="brand-sep">|</span>
+        <span class="brand-sub">{escape(report_title)}</span>
       </div>
       <nav class="nav">
         <a href="#overview">Panoramica</a>
