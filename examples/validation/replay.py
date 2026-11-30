@@ -121,6 +121,7 @@ def main() -> None:
     parser.add_argument("--scenario", type=Path,
                         default=Path(__file__).resolve().parents[1] / "scenarios/validation.toml")
     parser.add_argument("--arrivals", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=None, help="Sovrascrive il seed dello scenario per il campionamento arrivi")
     parser.add_argument("--url", default="http://127.0.0.1:13231")
     parser.add_argument("--concurrency", type=int, default=32, help="Massimo di richieste HTTP in volo")
     parser.add_argument("--timeout", type=float, default=30, help="Timeout HTTP in secondi")
@@ -137,6 +138,11 @@ def main() -> None:
         parser.error(str(error))
 
     scenario = Scenario.load(scenario_path)
+    if args.seed is not None:
+        from dataclasses import replace as dc_replace
+        functions = [dc_replace(fn, sampler=None) for fn in scenario.function_registry.values()]
+        object.__setattr__(scenario, "seed", args.seed)
+        object.__setattr__(scenario, "function_registry", dict(scenario._register_functions(functions)))
     if not args.dry_run and (scenario.invocation.entry_node is not None
                              or scenario.invocation.entry_region not in (None, scenario.primary_region)):
         parser.error("Il replay HTTP usa il bilanciatore della regione primaria. Usa --dry-run per altri ingressi.")

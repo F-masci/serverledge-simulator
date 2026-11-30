@@ -88,9 +88,13 @@ class ServerledgeScalingEnv(gym.Env):
         self._base_seed: int | None = cfg.get('seed')
 
         # Deriva dimensioni di osservazione e spazio azioni direttamente dallo scenario.
-        num_rings = len(region_cfg.infrastructure.rings)
+        num_rings = (
+            len(self._scaler_config.rings)
+            if self._scaler_config.rings is not None
+            else len(region_cfg.infrastructure.rings)
+        )
         self._obs_dim = num_rings * FEATURES_PER_RING * self._scaler_config.history_length
-        self._action_dim = 1 + 2 * num_rings
+        self._action_dim = 1 + 2 * num_rings * self._scaler_config.max_scale_step
 
         self.observation_space = spaces.Dict({
             'observations': spaces.Box(
@@ -174,7 +178,7 @@ class ServerledgeScalingEnv(gym.Env):
         assert scaler is not None
 
         action_idx = int(action)
-        action_kind, ring_id = scaler.controller.codec.decode(action_idx)
+        action_kind, ring_id, count = scaler.controller.codec.decode_with_count(action_idx)
         self._step_count += 1
 
         now = ctx.now
@@ -185,6 +189,7 @@ class ServerledgeScalingEnv(gym.Env):
             action=action_kind,
             state_version=scaler.actuator.state_version,
             issued_at_s=now,
+            count=count,
         )
         result = scaler.execute_command(command, ctx)
 

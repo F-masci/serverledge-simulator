@@ -91,7 +91,15 @@ def main() -> None:
     )
 
     if result['checkpoint_path'] is not None:
-        print(f"Checkpoint salvato in: {result['checkpoint_path']}")
+        best_iter = result.get('best_iteration')
+        best_ret = result.get('best_return_mean')
+        if best_iter is not None and best_ret is not None:
+            print(
+                f"Best checkpoint salvato (iter {best_iter}, return_mean={best_ret:.2f}) in: "
+                f"{result['checkpoint_path']}"
+            )
+        else:
+            print(f"Checkpoint salvato in: {result['checkpoint_path']}")
 
     if html_path is not None:
         html_content = render_training_html_report(

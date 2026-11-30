@@ -178,6 +178,52 @@ class GrpcScalingBackend(ScalingBackend):
                 completed_at_s=time.time(),
             )
 
+        requested = max(1, int(command.count))
+        if requested == 1:
+            return self._execute_single(stub, command)
+
+        ok_outcomes = {CommandOutcome.ACCEPTED, CommandOutcome.IN_PROGRESS, CommandOutcome.COMPLETED}
+        node_names: list[str] = []
+        last_result: ScalingResult | None = None
+        for idx in range(requested):
+            sub_cmd = ScalingCommand(
+                command_id=f'{command.command_id}-{idx + 1}',
+                decision_id=command.decision_id,
+                ring_id=command.ring_id,
+                action=command.action,
+                state_version=command.state_version + idx,
+                issued_at_s=command.issued_at_s,
+                count=1,
+            )
+            res = self._execute_single(stub, sub_cmd)
+            last_result = res
+            if res.outcome in ok_outcomes:
+                if res.node_name:
+                    node_names.append(res.node_name)
+            else:
+                break
+
+        if node_names:
+            return ScalingResult(
+                command=command,
+                outcome=CommandOutcome.IN_PROGRESS,
+                node_name=','.join(node_names),
+                completed_at_s=None,
+            )
+        assert last_result is not None
+        return ScalingResult(
+            command=command,
+            outcome=last_result.outcome,
+            reason=last_result.reason,
+            completed_at_s=last_result.completed_at_s,
+        )
+
+    def _execute_single(
+        self,
+        stub: scaling_pb2_grpc.InfraControllerServiceStub,
+        command: ScalingCommand,
+    ) -> ScalingResult:
+        """Invia un singolo comando gRPC con retry e riconciliazione idempotente."""
         deadline_s = 0.0
         if self._command_deadline_s > 0.0:
             deadline_s = time.time() + self._command_deadline_s

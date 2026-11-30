@@ -27,6 +27,7 @@ class ZoneController:
         reward_config: RewardConfig,
         interval_s: float,
         history_length: int = 1,
+        max_scale_step: int = 1,
         rng: np.random.Generator | None = None,
     ) -> None:
         # Inizializza l'ID della regione.
@@ -34,7 +35,7 @@ class ZoneController:
 
         # Inizializza la policy di scaling.
         self._policy = policy
-        self._codec = ActionCodec(ring_ids)
+        self._codec = ActionCodec(ring_ids, max_scale_step=max_scale_step)
         self._encoder = ObservationEncoder(ring_ids, reward_config, interval_s=interval_s, history_length=history_length)
         self._reward_calc = RewardCalculator(reward_config)
 
@@ -82,7 +83,7 @@ class ZoneController:
         action_idx = self._policy.select_action(obs_vec, mask, rng=self._rng, deterministic=deterministic)
 
         # Decodifica l'azione selezionata in un comando di scaling.
-        kind, ring_id = self._codec.decode(action_idx)
+        kind, ring_id, count = self._codec.decode_with_count(action_idx)
 
         # Incrementa l'ID della decisione.
         self._decision_id += 1
@@ -95,6 +96,7 @@ class ZoneController:
             action=kind,
             state_version=observation.state_version,
             issued_at_s=observation.timestamp_s,
+            count=count,
         )
 
         return command, breakdown

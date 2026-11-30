@@ -50,7 +50,7 @@ class ArrivalEvent(Event):
         self.ctx.observer.notify_arrival(request, region=self.entry_region)
 
         # Pianifica il prossimo arrivo secondo l'interarrivo campionato.
-        next_time = engine.now + sampler.arrivals.next_iat()
+        next_time = engine.now + sampler.arrivals.next_iat(engine.now)
         if next_time <= engine.now:
             raise ValueError('Interarrivo troppo piccolo per avanzare il tempo simulato')
         engine.schedule(next_time, self)

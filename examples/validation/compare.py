@@ -5,12 +5,13 @@ import json
 import os
 import webbrowser
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import mean
 
 from numpy import percentile
 from simulator.core.simulation import Simulation
+from simulator.io.scaler import ScalerMode
 from simulator.io.scenario import Scenario
 from simulator.observer import (
     NodeRegistered, NodeRemoved, Notification, RequestArrived, RequestCompleted, RequestRejected, observer,
@@ -194,6 +195,40 @@ def _scaler_summary_row(system_label: str, stats: dict | None) -> tuple[object, 
     )
 
 
+def _with_overrides(
+    scenario: Scenario,
+    *,
+    mode_name: str | None = None,
+    seed: int | None = None,
+) -> Scenario:
+    """Restituisce una copia dello scenario con modalità scaler e/o seed sovrascritti."""
+    if not mode_name and seed is None:
+        return scenario
+    new_regions = dict(scenario.regions)
+    if mode_name:
+        mode = ScalerMode(mode_name)
+        reg_name = scenario.primary_region
+        reg_cfg = scenario.regions[reg_name]
+        base_scaler = reg_cfg.scaler if reg_cfg.scaler is not None else scenario.scaler
+        new_regions[reg_name] = replace(reg_cfg, scaler=replace(base_scaler, mode=mode))
+    functions = [replace(fn, sampler=None) for fn in scenario.function_registry.values()]
+    copied = object.__new__(Scenario)
+    object.__setattr__(copied, "seed", scenario.seed if seed is None else seed)
+    object.__setattr__(copied, "load_balancer", scenario.load_balancer)
+    object.__setattr__(copied, "load_balancer_replicas", scenario.load_balancer_replicas)
+    object.__setattr__(copied, "load_balancer_resource_cache", scenario.load_balancer_resource_cache)
+    object.__setattr__(copied, "load_balancer_refresh_interval_s", scenario.load_balancer_refresh_interval_s)
+    object.__setattr__(copied, "scaler", scenario.scaler)
+    object.__setattr__(copied, "scheduler", scenario.scheduler)
+    object.__setattr__(copied, "containers", scenario.containers)
+    object.__setattr__(copied, "primary_region", scenario.primary_region)
+    object.__setattr__(copied, "regions", new_regions)
+    object.__setattr__(copied, "invocation", scenario.invocation)
+    registry = copied._register_functions(functions)
+    object.__setattr__(copied, "function_registry", dict(registry))
+    return copied
+
+
 def _print_comparison_tables(
     cutoff: float,
     functions: Counter[str],
@@ -202,13 +237,16 @@ def _print_comparison_tables(
     rows: dict[int, dict],
     sim_scaler: dict | None = None,
     real_scaler: dict | None = None,
+    *,
+    label_a: str = "Simulatore",
+    label_b: str = "Reale",
 ) -> None:
-    """Stampa le tabelle testuali di confronto tra simulatore e sistema reale."""
+    """Stampa le tabelle testuali di confronto tra i due sistemi/configurazioni."""
     headers = ("Sistema", "Arrivi", "Completate", "Rifiutate", "Pendenti", "Errori",
                "Cold %", "Risposta media", "p95", "Servizio medio")
     print(f"Confronto a t = {_seconds(cutoff)} dall'inizio della traccia")
     print(_table("Invocazioni e latenza", headers, [
-        ("Simulatore", *summarize(simulated_outcomes)), ("Reale", *summarize(real_outcomes)),
+        (label_a, *summarize(simulated_outcomes)), (label_b, *summarize(real_outcomes)),
     ]))
     if sim_scaler is not None or real_scaler is not None:
         print()
@@ -217,20 +255,20 @@ def _print_comparison_tables(
             "Scale-out (req/ok)", "Scale-in (req/ok)",
             "Energia", "Costo D", "Reward totale",
         )
-        print(_table("Metriche Autoscaler (Simulatore vs Reale)", scaler_headers, [
-            _scaler_summary_row("Simulatore", sim_scaler),
-            _scaler_summary_row("Reale", real_scaler),
+        print(_table("Metriche Autoscaler", scaler_headers, [
+            _scaler_summary_row(label_a, sim_scaler),
+            _scaler_summary_row(label_b, real_scaler),
         ]))
     print()
     print(_table("Invocazioni per funzione", ("Funzione", *headers), (
         (name, system, *summarize([item for item in outcomes if item.function == name]))
         for name in sorted(functions)
-        for system, outcomes in (("Simulatore", simulated_outcomes), ("Reale", real_outcomes))
+        for system, outcomes in ((label_a, simulated_outcomes), (label_b, real_outcomes))
     )))
     print()
     print(_table(
-        "Placement e forwarding per funzione (richieste completate entro cutoff)",
-        ("Funzione", "Simulatore (nodi / regioni)", "Reale (nodi / aree)"),
+        "Placement e forwarding per funzione",
+        ("Funzione", label_a, label_b),
         (
             (
                 name,
@@ -240,65 +278,96 @@ def _print_comparison_tables(
             for name in sorted(functions)
         ),
     ))
-    print(f'\nEsito finale del replay reale: {sum(row["success"] for row in rows.values())}/{len(rows)} riuscite.')
+    if rows:
+        print(f'\nEsito finale del replay reale: {sum(row["success"] for row in rows.values())}/{len(rows)} riuscite.')
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("results", type=Path, help="File JSONL prodotto da validate.sh replay (o run)")
+    parser.add_argument("results", nargs="?", type=Path, help="File JSONL prodotto dal replay reale (ometti con --sim-vs-sim)")
     parser.add_argument("--scenario", type=Path,
                         default=Path(__file__).resolve().parents[1] / "scenarios/validation.toml")
+    parser.add_argument("--scenario-b", type=Path, default=None, help="Secondo file scenario per confronto simulazione vs simulazione")
+    parser.add_argument("--sim-vs-sim", action="store_true", help="Confronta due run di simulazione invece di simulatore vs reale")
+    parser.add_argument("--arrivals", type=int, default=2000, help="Numero di arrivi per --sim-vs-sim (default: 2000)")
+    parser.add_argument("--seed", type=int, default=None, help="Sovrascrive il seed dello scenario (utile per valutare su tracce non viste in training)")
+    parser.add_argument("--mode-a", type=str, default=None, help="Sovrascrive scaler.mode per la run A (es. Hold, None, Threshold, PPO)")
+    parser.add_argument("--mode-b", type=str, default=None, help="Sovrascrive scaler.mode per la run B (es. PPO, Threshold, Hold)")
+    parser.add_argument("--label-a", type=str, default=None, help="Etichetta personalizzata per la run A")
+    parser.add_argument("--label-b", type=str, default=None, help="Etichetta personalizzata per la run B")
     parser.add_argument("--real-scaler", type=Path, help="File JSON delle metriche dello Zone Controller reale")
     parser.add_argument("--html", type=Path, help="Salva un report grafico HTML autonomo al percorso indicato")
     parser.add_argument("--title", type=str, default="Confronto Serverledge", help="Titolo del report HTML")
     parser.add_argument("--open", action="store_true", help="Apri automaticamente il report HTML nel browser")
     args = parser.parse_args()
 
+    sim_vs_sim = args.sim_vs_sim or args.results is None
+
     try:
-        results_path = _safe_cli_path(args.results)
         scenario_path = _safe_cli_path(args.scenario)
-        real_scaler_path = _safe_cli_path(args.real_scaler) if args.real_scaler else None
+        scenario_b_path = _safe_cli_path(args.scenario_b) if args.scenario_b else scenario_path
         html_path = _safe_cli_path(args.html) if args.html else None
-        rows = _load_replay_rows(results_path)
+        results_path = _safe_cli_path(args.results) if args.results else None
+        real_scaler_path = _safe_cli_path(args.real_scaler) if args.real_scaler else None
+        rows = _load_replay_rows(results_path) if (not sim_vs_sim and results_path is not None) else {}
         real_scaler = (
             json.loads(real_scaler_path.read_text(encoding="utf-8"))
-            if real_scaler_path is not None
+            if (not sim_vs_sim and real_scaler_path is not None)
             else None
         )
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
-    scenario = Scenario.load(scenario_path)
-    arrivals, simulated_outcomes, sim_scaler, sim_scaling_events = _simulate_outcomes(scenario, len(rows))
-    if len(arrivals) != len(rows):
-        parser.error("Il numero di arrivi del simulatore differisce dal file reale")
-
+    scenario_a = _with_overrides(Scenario.load(scenario_path), mode_name=args.mode_a, seed=args.seed)
+    total_arrivals = args.arrivals if sim_vs_sim else len(rows)
+    arrivals, outcomes_a, scaler_a, events_a = _simulate_outcomes(scenario_a, total_arrivals)
     cutoff = arrivals[-1].arrival_s
-    try:
-        real_outcomes = _build_real_outcomes(arrivals, rows, cutoff)
-    except ValueError as error:
-        parser.error(str(error))
+
+    if sim_vs_sim:
+        scenario_b = _with_overrides(Scenario.load(scenario_b_path), mode_name=args.mode_b, seed=args.seed)
+        _, outcomes_b, scaler_b, events_b = _simulate_outcomes(scenario_b, total_arrivals)
+        mode_a_lbl = args.mode_a or (scaler_a or {}).get("mode", "None")
+        mode_b_lbl = args.mode_b or (scaler_b or {}).get("mode", "None")
+        label_a = args.label_a or f"Sim A ({mode_a_lbl})"
+        label_b = args.label_b or f"Sim B ({mode_b_lbl})"
+        display_scenario = scenario_b
+    else:
+        if len(arrivals) != len(rows):
+            parser.error("Il numero di arrivi del simulatore differisce dal file reale")
+        try:
+            outcomes_b = _build_real_outcomes(arrivals, rows, cutoff)
+        except ValueError as error:
+            parser.error(str(error))
+        scaler_b = real_scaler
+        events_b = None
+        label_a = args.label_a or "Simulatore"
+        label_b = args.label_b or "Reale"
+        display_scenario = scenario_a
 
     functions = Counter(arrival.function for arrival in arrivals)
     _print_comparison_tables(
-        cutoff, functions, simulated_outcomes, real_outcomes, rows,
-        sim_scaler=sim_scaler, real_scaler=real_scaler,
+        cutoff, functions, outcomes_a, outcomes_b, rows,
+        sim_scaler=scaler_a, real_scaler=scaler_b,
+        label_a=label_a, label_b=label_b,
     )
 
     if html_path is not None:
         html_content = render_html_report(
             scenario_path=scenario_path,
             results_path=results_path,
-            seed=scenario.seed,
+            seed=scenario_a.seed,
             cutoff_s=cutoff,
             arrivals=arrivals,
             rows=rows,
-            simulated_outcomes=simulated_outcomes,
-            real_outcomes=real_outcomes,
-            sim_scaler=sim_scaler,
-            real_scaler=real_scaler,
-            scenario=scenario,
-            sim_scaling_events=sim_scaling_events,
+            simulated_outcomes=outcomes_a,
+            real_outcomes=outcomes_b,
+            sim_scaler=scaler_a,
+            real_scaler=scaler_b,
+            scenario=display_scenario,
+            sim_scaling_events=events_a,
+            b_scaling_events=events_b,
+            label_a=label_a,
+            label_b=label_b,
             report_title=args.title,
         )
         html_path.parent.mkdir(parents=True, exist_ok=True)

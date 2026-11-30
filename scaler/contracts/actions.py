@@ -30,6 +30,7 @@ class ScalingCommand:
     action: ScalingActionKind
     state_version: int
     issued_at_s: float
+    count: int = 1
 
 
 @dataclass(frozen=True)

@@ -40,6 +40,7 @@ class ScalerConfig:
     mode: ScalerMode = ScalerMode.NONE
     interval_s: float = 5.0
     history_length: int = 1
+    max_scale_step: int = 1
     scale_out_threshold: float = 0.75
     scale_in_threshold: float = 0.25
     rings: tuple[str, ...] | None = None
@@ -52,6 +53,7 @@ class ScalerConfig:
             raise ValueError(f'scaler.mode deve essere uno tra {", ".join(ScalerMode)}')
         positive_number(self.interval_s, 'scaler.interval_s')
         positive_integer(self.history_length, 'scaler.history_length')
+        positive_integer(self.max_scale_step, 'scaler.max_scale_step')
         if self.rings is not None and (not self.rings or any(not isinstance(r, str) or not r.strip() for r in self.rings)):
             raise ValueError('scaler.rings deve essere una lista non vuota di identificativi di ring')
 
@@ -76,7 +78,7 @@ class ScalerConfig:
             return cls(mode=mode)
 
         allowed = {
-            'mode', 'interval_s', 'history_length',
+            'mode', 'interval_s', 'history_length', 'max_scale_step',
             'scale_out_threshold', 'scale_in_threshold', 'rings',
             'reward', 'ppo', 'default_ring',
         }
@@ -99,6 +101,7 @@ class ScalerConfig:
             mode=mode,
             interval_s=positive_number(data.get('interval_s', 5.0), f'{prefix}.interval_s'),
             history_length=positive_integer(data.get('history_length', 1), f'{prefix}.history_length'),
+            max_scale_step=positive_integer(data.get('max_scale_step', 1), f'{prefix}.max_scale_step'),
             scale_out_threshold=float(data.get('scale_out_threshold', 0.75)),
             scale_in_threshold=float(data.get('scale_in_threshold', 0.25)),
             rings=parsed_rings,

@@ -9,6 +9,9 @@ VALIDATION_DIR="$(cd -- "$COMPARISON_DIR/../validation" && pwd)"
 ROOT_DIR="$(cd -- "$COMPARISON_DIR/../.." && pwd)"
 DEFAULT_SCENARIO="$ROOT_DIR/examples/scenarios/training.toml"
 DEFAULT_CHECKPOINT="$ROOT_DIR/checkpoints/ppo_training"
+# Seed di valutazione separato dal range di training (12345..), così il confronto
+# valuta sempre la generalizzazione su una traccia di arrivi mai vista in addestramento.
+DEFAULT_EVAL_SEED="99999"
 
 detect_default_env() {
   local env_file="$ROOT_DIR/environment.yml"
@@ -63,6 +66,7 @@ usage() {
   cat <<USAGE
 Uso:
   compare.sh [run] [OPZIONI]
+  compare.sh sim [--scenario FILE] [--arrivals N] [--mode-a Hold] [--mode-b PPO] [--scenario-b FILE] [--no-open]
   compare.sh up [--local-etcd] [--no-build]
   compare.sh down [--local-etcd]
   compare.sh register [--update]
@@ -155,6 +159,7 @@ run_compose() {
 cmd_run() {
   local scenario="$DEFAULT_SCENARIO"
   local arrivals="2000"
+  local eval_seed="$DEFAULT_EVAL_SEED"
   local concurrency="32"
   local timeout_s="30"
   local url="http://127.0.0.1:13231"
@@ -175,6 +180,7 @@ cmd_run() {
     case "$1" in
       --scenario) scenario="$2"; shift 2 ;;
       --arrivals) arrivals="$2"; shift 2 ;;
+      --seed) eval_seed="$2"; shift 2 ;;
       --concurrency) concurrency="$2"; shift 2 ;;
       --timeout) timeout_s="$2"; shift 2 ;;
       --url) url="$2"; shift 2 ;;
@@ -262,21 +268,25 @@ cmd_run() {
   echo ""
   echo "==> [4/5] Replay sul sistema Serverledge reale..."
   if [[ "$scaler_policy" != "none" ]]; then
-    local k_ref d_ref
-    read -r k_ref d_ref < <(cd -- "$ROOT_DIR" && python -c "
+    local w_k w_t k_ref d_ref history_length max_scale_step
+    read -r w_k w_t k_ref d_ref history_length max_scale_step < <(cd -- "$ROOT_DIR" && python -c "
 from pathlib import Path
 from simulator.io.scenario import Scenario
 s = Scenario.load(Path('$scenario'))
 reg = s.regions[s.primary_region]
-rc = (reg.scaler if reg.scaler is not None else s.scaler).reward
-print(rc.k_ref, rc.d_ref)
+sc = reg.scaler if reg.scaler is not None else s.scaler
+print(sc.reward.w_k, sc.reward.w_t, sc.reward.k_ref, sc.reward.d_ref, sc.history_length, sc.max_scale_step)
 ")
     local daemon_args=(
       -m scaler.daemon
       --region SIM_EDGE
       --ring "amd64=${scaler_addr}"
       --interval "$scaler_interval"
+      --history-length "$history_length"
+      --max-scale-step "$max_scale_step"
       --policy "$scaler_policy"
+      --w-k "$w_k"
+      --w-t "$w_t"
       --k-ref "$k_ref"
       --d-ref "$d_ref"
       --metrics-output "$real_scaler_json"
@@ -284,7 +294,7 @@ print(rc.k_ref, rc.d_ref)
     if [[ -n "$scaler_checkpoint" && "$scaler_policy" == "ppo" ]]; then
       daemon_args+=(--checkpoint "$scaler_checkpoint")
     fi
-    echo "Avvio Zone Controller Python (policy=${scaler_policy}, Delta=${scaler_interval}s, k_ref=${k_ref}, d_ref=${d_ref})..."
+    echo "Avvio Zone Controller Python (policy=${scaler_policy}, Delta=${scaler_interval}s, history=${history_length}, w_k=${w_k}, w_t=${w_t}, k_ref=${k_ref}, d_ref=${d_ref})..."
     (cd -- "$ROOT_DIR" && python "${daemon_args[@]}") >"$real_scaler_log" 2>&1 &
     SCALER_PID="$!"
   fi
@@ -292,6 +302,7 @@ print(rc.k_ref, rc.d_ref)
   (cd -- "$ROOT_DIR" && PYTHONPATH="$ROOT_DIR:$VALIDATION_DIR" python "$VALIDATION_DIR/replay.py" \
     --scenario "$scenario" \
     --arrivals "$arrivals" \
+    --seed "$eval_seed" \
     --concurrency "$concurrency" \
     --timeout "$timeout_s" \
     --url "$url" \
@@ -301,10 +312,92 @@ print(rc.k_ref, rc.d_ref)
 
   echo ""
   echo "==> [5/5] Confronto simulatore vs sistema reale..."
-  local cmp_args=("$real_jsonl" --scenario "$scenario" --html "$html_report" --title "Confronto Serverledge")
+  local cmp_args=("$real_jsonl" --scenario "$scenario" --seed "$eval_seed" --html "$html_report" --title "Confronto Serverledge")
   if [[ -f "$real_scaler_json" ]]; then
     cmp_args+=(--real-scaler "$real_scaler_json")
   fi
+  (cd -- "$ROOT_DIR" && PYTHONPATH="$ROOT_DIR:$VALIDATION_DIR" python "$VALIDATION_DIR/compare.py" "${cmp_args[@]}") | tee "$cmp_report"
+
+  echo ""
+  echo "Risultati salvati in: $output_dir"
+  echo "Report HTML:          $html_report"
+  if [[ "$auto_open" -eq 1 ]]; then
+    open_html_report "$html_report"
+  fi
+}
+
+cmd_sim() {
+  local scenario="$DEFAULT_SCENARIO"
+  local scenario_b=""
+  local arrivals="2000"
+  local eval_seed="$DEFAULT_EVAL_SEED"
+  local mode_a="Hold"
+  local mode_b="PPO"
+  local label_a=""
+  local label_b=""
+  local output_dir=""
+  local auto_open=1
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --scenario) scenario="$2"; shift 2 ;;
+      --scenario-b) scenario_b="$2"; shift 2 ;;
+      --arrivals) arrivals="$2"; shift 2 ;;
+      --seed) eval_seed="$2"; shift 2 ;;
+      --mode-a) mode_a="$2"; shift 2 ;;
+      --mode-b) mode_b="$2"; shift 2 ;;
+      --label-a) label_a="$2"; shift 2 ;;
+      --label-b) label_b="$2"; shift 2 ;;
+      --output-dir) output_dir="$2"; shift 2 ;;
+      --no-open) auto_open=0; shift ;;
+      -e|--env) CONDA_ENV_NAME="$2"; shift 2 ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "Opzione sconosciuta per 'sim': $1" >&2; usage >&2; exit 2 ;;
+    esac
+  done
+
+  if [[ "$scenario" != /* ]]; then
+    scenario="$(cd -- "$(dirname -- "$scenario")" && pwd)/$(basename -- "$scenario")"
+  fi
+  if [[ -n "$scenario_b" && "$scenario_b" != /* ]]; then
+    scenario_b="$(cd -- "$(dirname -- "$scenario_b")" && pwd)/$(basename -- "$scenario_b")"
+  fi
+  if [[ -z "$output_dir" ]]; then
+    output_dir="$COMPARISON_DIR/results/$(date +%Y%m%d-%H%M%S)-sim"
+  fi
+  mkdir -p "$output_dir"
+
+  local cmp_report="$output_dir/confronto.txt"
+  local html_report="$output_dir/confronto.html"
+
+  activate_conda_env "$CONDA_ENV_NAME"
+
+  local cmp_args=(
+    --sim-vs-sim
+    --scenario "$scenario"
+    --arrivals "$arrivals"
+    --seed "$eval_seed"
+    --mode-a "$mode_a"
+    --mode-b "$mode_b"
+    --html "$html_report"
+    --title "Confronto Simulazioni Serverledge"
+  )
+  if [[ -n "$scenario_b" ]]; then
+    cmp_args+=(--scenario-b "$scenario_b")
+  fi
+  if [[ -n "$label_a" ]]; then
+    cmp_args+=(--label-a "$label_a")
+  fi
+  if [[ -n "$label_b" ]]; then
+    cmp_args+=(--label-b "$label_b")
+  fi
+
+  echo "=== Confronto tra due simulazioni (${mode_a} vs ${mode_b}) ==="
+  echo "Scenario:   $scenario"
+  echo "Arrivi:     $arrivals"
+  echo "Output dir: $output_dir"
+  echo ""
+
   (cd -- "$ROOT_DIR" && PYTHONPATH="$ROOT_DIR:$VALIDATION_DIR" python "$VALIDATION_DIR/compare.py" "${cmp_args[@]}") | tee "$cmp_report"
 
   echo ""
@@ -353,6 +446,7 @@ fi
 
 case "$SUBCOMMAND" in
   run) cmd_run "$@" ;;
+  sim) cmd_sim "$@" ;;
   up) cmd_up "$@" ;;
   down) cmd_down "$@" ;;
   register) (cd -- "$COMPARISON_DIR" && bash register-functions.sh "$@") ;;

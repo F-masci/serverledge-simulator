@@ -79,9 +79,10 @@ services:
 
   lb:
     <<: *server
-    command: [lb, /lab/config/lb.toml]
+    command: [lb, /lab/comparison-config/lb.toml]
     volumes:
       - ../validation/config:/lab/config:ro,z
+      - ./config:/lab/comparison-config:ro,z
       - ../validation/start-serverledge.sh:/lab/start-serverledge.sh:ro,z
     depends_on:
       edge-1: { condition: service_healthy }

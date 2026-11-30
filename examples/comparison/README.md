@@ -30,3 +30,12 @@ Per misurare energia, $D_t$ e reward **a topologia statica (senza scaling)**, us
 ```bash
 ./examples/comparison/compare.sh run --arrivals 2000 --scaler-policy hold --no-build --down
 ```
+
+## 3. Confronto rapido tra due simulazioni (senza Docker)
+
+Puoi confrontare direttamente due run di simulazione (es. senza scaler `Hold` vs con scaler `PPO` o `Threshold`) sullo stesso identico seed e flusso di arrivi:
+
+```bash
+./examples/comparison/compare.sh sim --arrivals 2000 --mode-a Hold --mode-b PPO
+./examples/comparison/compare.sh sim --arrivals 2000 --mode-a Hold --mode-b Threshold
+```

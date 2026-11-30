@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 
 from simulator.random.distributions import (
     ArrivalProcess, DeterministicArrivalProcess, DeterministicServiceTime,
-    GammaServiceTime, PoissonArrivalProcess, ServiceTime,
+    GammaServiceTime, HyperexponentialArrivalProcess, PiecewiseArrivalProcess,
+    PoissonArrivalProcess, ServiceTime,
 )
 from simulator.random.streams import RandomStreams
 from simulator.utils.machine_tag import matches_machine_tag, validate_tag_pattern
@@ -30,17 +31,38 @@ class FunctionProfile:
     service_rate: float
     first_arrival_time: float
     arrival_distribution: str = 'poisson'
+    arrival_scv: float | None = None
+    arrival_phases: tuple[tuple[float, float], ...] | None = None
     service_distribution: str = 'gamma'
     service_scv: float | None = None
     code_load_time: float = 0.0
+    slo_target_s: float | None = None
 
     def __post_init__(self) -> None:
         nonnegative_number(self.code_load_time, 'function.code_load_time')
         nonnegative_number(self.first_arrival_time, 'function.first_arrival_time')
         positive_number(self.arrival_rate, 'function.arrival_rate')
         positive_number(self.service_rate, 'function.service_rate')
+        if self.slo_target_s is not None:
+            positive_number(self.slo_target_s, 'function.slo_target_s')
 
-        one_of(self.arrival_distribution, ('poisson', 'deterministic'), 'arrival_distribution')
+        one_of(self.arrival_distribution, ('poisson', 'hyperexponential', 'deterministic'), 'arrival_distribution')
+        if self.arrival_scv is not None:
+            if self.arrival_distribution != 'hyperexponential':
+                raise ValueError('arrival_scv è ammesso solo per arrival_distribution = "hyperexponential"')
+            if self.arrival_scv <= 1.0:
+                raise ValueError('function.arrival_scv deve essere > 1.0')
+        if self.arrival_phases is not None:
+            if not self.arrival_phases:
+                raise ValueError('function.arrival_phases non può essere vuoto')
+            prev_start = -1.0
+            for start_s, rate in self.arrival_phases:
+                s = nonnegative_number(start_s, 'function.arrival_phases.start_s')
+                positive_number(rate, 'function.arrival_phases.rate')
+                if s <= prev_start:
+                    raise ValueError('function.arrival_phases deve avere start_s strettamente crescenti')
+                prev_start = s
+
         one_of(self.service_distribution, ('exponential', 'gamma', 'deterministic'), 'service_distribution')
         if self.service_scv is not None:
             if self.service_distribution != 'gamma':
@@ -52,8 +74,19 @@ class FunctionProfile:
     ) -> FunctionSampler:
         """Costruisce i campionatori del profilo per la registrazione."""
         arrivals: ArrivalProcess
-        if self.arrival_distribution == 'deterministic':
+        if self.arrival_phases is not None:
+            arrivals = PiecewiseArrivalProcess(
+                self.arrival_phases,
+                distribution=self.arrival_distribution,
+                scv=self.arrival_scv,
+                streams=streams,
+                stream_id=name,
+            )
+        elif self.arrival_distribution == 'deterministic':
             arrivals = DeterministicArrivalProcess(self.arrival_rate)
+        elif self.arrival_distribution == 'hyperexponential':
+            scv = 2.0 if self.arrival_scv is None else self.arrival_scv
+            arrivals = HyperexponentialArrivalProcess(self.arrival_rate, scv, streams, stream_id=name)
         else:
             arrivals = PoissonArrivalProcess(self.arrival_rate, streams, stream_id=name)
 
@@ -138,6 +171,11 @@ class Function:
     def cold_start_time(self) -> float:
         """Somma il tempo di avvio dell'immagine e il caricamento del codice."""
         return self.runtime.startup_time + (self.profile.code_load_time if self.profile else 0.0)
+
+    @property
+    def slo_target_s(self) -> float | None:
+        """Soglia SLO della funzione in secondi, se configurata."""
+        return self.profile.slo_target_s if self.profile else None
 
     def supports_arch(self, arch: str) -> bool:
         return arch in self.supported_archs

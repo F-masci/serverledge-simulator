@@ -28,4 +28,4 @@ environment.yml
 checkpoints/
 
 # Output validazione locale
-examples/validation/results/
+examples/**/results/

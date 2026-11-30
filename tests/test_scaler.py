@@ -585,6 +585,58 @@ class TestGymnasiumEnvAndRLlibPPO(unittest.TestCase):
         self.assertNotEqual((cmd.action, cmd.ring_id), (ScalingActionKind.SCALE_OUT, 'ring-arm'))
         self.assertAlmostEqual(breakdown.reward, -2.0, places=12)
 
+    def test_max_scale_step_codec_masking_and_actuator(self) -> None:
+        """Verifica max_scale_step > 1 su config, ActionCodec, masking e attuazione multi-nodo."""
+        from scaler.core import ActionCodec
+        from simulator.io.scaler import ScalerConfig
+
+        default_cfg = ScalerConfig.parse({'mode': 'PPO'})
+        self.assertEqual(default_cfg.max_scale_step, 1)
+
+        multi_cfg = ScalerConfig.parse({'mode': 'PPO', 'max_scale_step': 3})
+        self.assertEqual(multi_cfg.max_scale_step, 3)
+
+        codec = ActionCodec(('edge-x86',), max_scale_step=3)
+        self.assertEqual(codec.action_dim, 7)
+        self.assertEqual(codec.decode_with_count(0), (ScalingActionKind.HOLD, None, 1))
+        self.assertEqual(codec.decode_with_count(1), (ScalingActionKind.SCALE_OUT, 'edge-x86', 1))
+        self.assertEqual(codec.decode_with_count(2), (ScalingActionKind.SCALE_IN, 'edge-x86', 1))
+        self.assertEqual(codec.decode_with_count(5), (ScalingActionKind.SCALE_OUT, 'edge-x86', 3))
+        self.assertEqual(codec.decode_with_count(6), (ScalingActionKind.SCALE_IN, 'edge-x86', 3))
+        self.assertEqual(codec.encode(ScalingActionKind.SCALE_OUT, 'edge-x86', 3), 5)
+
+        obs = ZoneObservation(
+            region_id='edge',
+            timestamp_s=5.0,
+            state_version=0,
+            rings=(
+                RingObservation(
+                    ring_id='edge-x86',
+                    recent_arrivals=10,
+                    backlog_count=0,
+                    backlog_max_age_s=0.0,
+                    cpu_utilization=0.5,
+                    memory_utilization=0.5,
+                    ready_nodes=3,
+                    provisioning_nodes=0,
+                    draining_nodes=0,
+                    est_remaining_boot_s=0.0,
+                    remaining_quota=2,
+                    min_nodes=1,
+                    max_nodes=5,
+                    boot_time_s=0.0,
+                    interval_energy_kwh=0.0,
+                    interval_delay_req_s=0.0,
+                    interval_rejections=0,
+                    can_scale_out=True,
+                    can_scale_in=True,
+                ),
+            ),
+        )
+        mask = codec.action_mask(obs)
+        # remaining_quota=2 => +1,+2 ammissibili, +3 no; ready-min=2 => -1,-2 ammissibili, -3 no.
+        self.assertEqual(mask.tolist(), [True, True, True, True, True, False, False])
+
 
 if __name__ == '__main__':
     unittest.main()

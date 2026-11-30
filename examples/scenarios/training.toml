@@ -30,8 +30,16 @@ cpu_demand = 1.0
 max_concurrency = 1
 supported_archs = ["amd64"]
 tag_pattern = "amd64*"
-arrival_rate = 9.0
+arrival_distribution = "hyperexponential"
+arrival_scv = 2.0
+arrival_rate = 1.0
+arrival_phases = [
+  { start_s = 0.0, rate = 1.0 },
+  { start_s = 70.0, rate = 15.0 },
+  { start_s = 130.0, rate = 1.0 },
+]
 service_rate = 3.0
+slo_target_s = 0.6
 
 [[functions]]
 name = "resize"
@@ -43,18 +51,27 @@ cpu_demand = 0.5
 max_concurrency = 2
 supported_archs = ["amd64"]
 tag_pattern = "amd64*"
-arrival_rate = 4.5
+arrival_distribution = "hyperexponential"
+arrival_scv = 2.0
+arrival_rate = 0.5
+arrival_phases = [
+  { start_s = 0.0, rate = 0.5 },
+  { start_s = 70.0, rate = 7.5 },
+  { start_s = 130.0, rate = 0.5 },
+]
 service_rate = 2.0
+slo_target_s = 1.0
 
 # --- Autoscaler regionale sulla regione primaria: edge (SIM_EDGE) ---
 
 [regions.edge.scaler]
 mode = "PPO"
 interval_s = 5.0
-history_length = 1
+history_length = 3
+max_scale_step = 3
 
 [regions.edge.scaler.reward]
-w_k = 1.0
+w_k = 3.0
 w_t = 1.0
 k_ref = 0.0003
 d_ref = 30.0
@@ -65,14 +82,14 @@ checkpoint_path = "checkpoints/ppo_training"
 deterministic = true
 hidden_sizes = [64, 64]
 learning_rate = 0.0003
-gamma = 0.99
+gamma = 0.92
 gae_lambda = 0.95
 clip_epsilon = 0.2
 value_coef = 0.5
 entropy_coef = 0.01
-rollout_steps = 200
-ppo_epochs = 4
-minibatch_size = 50
+rollout_steps = 1600
+ppo_epochs = 6
+minibatch_size = 128
 training = false
 
 # --- Regione unica: edge (SIM_EDGE) ---

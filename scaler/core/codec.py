@@ -7,45 +7,44 @@ from ..contracts import ScalingActionKind, ZoneObservation
 
 
 class ActionCodec:
-    """Traduce tra indice discreto 0..2R e coppia (ScalingActionKind, ring_id).
+    """Traduce tra indice discreto 0..(2*R*K) e tripla (ScalingActionKind, ring_id, count).
 
-    Esempio con 2 ring (`ring_ids = ('edge-x86', 'edge-arm')`):
-        - `_ring_ids`: `('edge-x86', 'edge-arm')`
-        - `_action_space` (indice -> azione):
-            - `0` -> `(ScalingActionKind.HOLD, None)`
-            - `1` -> `(ScalingActionKind.SCALE_OUT, 'edge-x86')`
-            - `2` -> `(ScalingActionKind.SCALE_IN,  'edge-x86')`
-            - `3` -> `(ScalingActionKind.SCALE_OUT, 'edge-arm')`
-            - `4` -> `(ScalingActionKind.SCALE_IN,  'edge-arm')`
-        - `_index` (azione -> indice): mappa inversa `{(HOLD, None): 0, (SCALE_OUT, 'edge-x86'): 1, ...}`
-        - `decode(3)` -> `(ScalingActionKind.SCALE_OUT, 'edge-arm')`
-        - `encode(ScalingActionKind.SCALE_IN, 'edge-x86')` -> `2`
+    Dove `K = max_scale_step` (>= 1, default 1) è il numero massimo di nodi scalabili
+    in un singolo passo decisionale. Con `max_scale_step = 1`, lo spazio coincide
+    con `1 + 2R`:
+        - `0` -> `(ScalingActionKind.HOLD, None, 1)`
+        - `1` -> `(ScalingActionKind.SCALE_OUT, 'edge-x86', 1)`
+        - `2` -> `(ScalingActionKind.SCALE_IN,  'edge-x86', 1)`
+        - ...
+    Con `max_scale_step > 1`, per ogni ring vengono aggiunti i passi `1..K`:
+        `(SCALE_OUT, ring, 1), (SCALE_IN, ring, 1), (SCALE_OUT, ring, 2), (SCALE_IN, ring, 2), ...`
     """
 
-    def __init__(self, ring_ids: tuple[str, ...]) -> None:
-        # Elenco ordinato e stabile degli ID dei ring della regione, es.: ('edge-x86', 'edge-arm').
-        # L'ordine fissa la corrispondenza tra ogni ring e gli indici discreti dell'agente RL.
+    def __init__(self, ring_ids: tuple[str, ...], *, max_scale_step: int = 1) -> None:
+        if max_scale_step < 1:
+            raise ValueError('max_scale_step deve essere >= 1')
         self._ring_ids = tuple(ring_ids)
+        self._max_scale_step = int(max_scale_step)
 
-        # Costruisce la tabella indice -> (tipo_azione, ring_id):
-        #   0 -> (HOLD, None)
-        #   1 + 2*r -> (SCALE_OUT, ring_r)
-        #   2 + 2*r -> (SCALE_IN,  ring_r)
-        actions: list[tuple[ScalingActionKind, str | None]] = [(ScalingActionKind.HOLD, None)]
+        actions: list[tuple[ScalingActionKind, str | None, int]] = [(ScalingActionKind.HOLD, None, 1)]
         for ring_id in self._ring_ids:
-            actions.append((ScalingActionKind.SCALE_OUT, ring_id))
-            actions.append((ScalingActionKind.SCALE_IN, ring_id))
+            for step in range(1, self._max_scale_step + 1):
+                actions.append((ScalingActionKind.SCALE_OUT, ring_id, step))
+                actions.append((ScalingActionKind.SCALE_IN, ring_id, step))
 
-        # Tupla immutabile di lunghezza 1 + 2R usata da decode(action_index).
-        self._action_space: tuple[tuple[ScalingActionKind, str | None], ...] = tuple(actions)
+        # Tupla immutabile di lunghezza 1 + 2*R*K.
+        self._action_space: tuple[tuple[ScalingActionKind, str | None, int], ...] = tuple(actions)
 
-        # Mappa inversa (ScalingActionKind, ring_id | None) -> indice discreto 0..2R,
-        # usata da encode(kind, ring_id) per lookup O(1).
-        self._index = {pair: idx for idx, pair in enumerate(self._action_space)}
+        # Mappa inversa (ScalingActionKind, ring_id | None, count) -> indice discreto.
+        self._index = {triple: idx for idx, triple in enumerate(self._action_space)}
 
     @property
     def ring_ids(self) -> tuple[str, ...]:
         return self._ring_ids
+
+    @property
+    def max_scale_step(self) -> int:
+        return self._max_scale_step
 
     @property
     def action_dim(self) -> int:
@@ -53,35 +52,36 @@ class ActionCodec:
 
     def decode(self, action_index: int) -> tuple[ScalingActionKind, str | None]:
         """Decodifica un indice discreto in (ScalingActionKind, ring_id | None)."""
+        kind, ring_id, _ = self._action_space[action_index]
+        return kind, ring_id
+
+    def decode_with_count(self, action_index: int) -> tuple[ScalingActionKind, str | None, int]:
+        """Decodifica un indice discreto in (ScalingActionKind, ring_id | None, count)."""
         return self._action_space[action_index]
 
-    def encode(self, kind: ScalingActionKind, ring_id: str | None = None) -> int:
-        """Codifica una coppia (ScalingActionKind, ring_id) nel suo indice discreto."""
-        return self._index[(kind, ring_id)]
+    def encode(self, kind: ScalingActionKind, ring_id: str | None = None, count: int = 1) -> int:
+        """Codifica (ScalingActionKind, ring_id, count) nel suo indice discreto."""
+        if kind is ScalingActionKind.HOLD:
+            return 0
+        return self._index[(kind, ring_id, int(count))]
 
     def action_mask(self, observation: ZoneObservation) -> np.ndarray:
         """Costruisce la maschera booleana delle azioni ammissibili dall'osservazione di zona."""
-
-        # Crea un dizionario per mappare gli ID dei ring ai loro oggetti RingObservation.
         by_id: dict[str, RingObservation] = {ring.ring_id: ring for ring in observation.rings}
 
-        # Crea una maschera booleana per le azioni ammissibili.
-        # Inizia con tutte le azioni disabilitate.
         mask = np.zeros(len(self._action_space), dtype=bool)
         mask[0] = True  # HOLD resta sempre disponibile.
 
-        # Verifica se ogni azione è ammissibile in base alle condizioni del ring.
-        for idx, (kind, ring_id) in enumerate(self._action_space[1:], start=1):
+        for idx, (kind, ring_id, step) in enumerate(self._action_space[1:], start=1):
             assert ring_id is not None
 
             ring: RingObservation | None = by_id.get(ring_id)
             if ring is None:
                 continue
 
-            # Se il ring è disponibile, verifica se l'azione è ammissibile.
             if kind is ScalingActionKind.SCALE_OUT:
-                mask[idx] = ring.can_scale_out
+                mask[idx] = ring.can_scale_out and ring.remaining_quota >= step
             elif kind is ScalingActionKind.SCALE_IN:
-                mask[idx] = ring.can_scale_in
+                mask[idx] = ring.can_scale_in and (ring.ready_nodes - ring.min_nodes) >= step
 
         return mask

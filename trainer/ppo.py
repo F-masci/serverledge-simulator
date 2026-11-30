@@ -21,6 +21,7 @@ from .env import ServerledgeScalingEnv
 def build_rllib_ppo_config(
     scenario: Scenario | str | Path,
     *,
+    num_iterations: int | None = None,
     region: str | None = None,
     max_arrivals: int | None = None,
     max_time_s: float | None = None,
@@ -35,6 +36,22 @@ def build_rllib_ppo_config(
     region_cfg = loaded.regions[target_region]
     scaler_cfg = region_cfg.scaler if region_cfg.scaler is not None else loaded.scaler
     ppo_cfg = scaler_cfg.ppo
+
+    # Decay lineare su LR ed entropia lungo l'orizzonte di addestramento (100% -> 10%)
+    # per combinare apprendimento rapido iniziale e stabilizzazione finale della policy.
+    if num_iterations is not None and num_iterations > 1:
+        total_steps = max(1, num_iterations * ppo_cfg.rollout_steps)
+        lr_schedule: float | list[list[float | int]] = [
+            [0, float(ppo_cfg.learning_rate)],
+            [total_steps, float(ppo_cfg.learning_rate) * 0.1],
+        ]
+        entropy_schedule: float | list[list[float | int]] = [
+            [0, float(ppo_cfg.entropy_coef)],
+            [total_steps, float(ppo_cfg.entropy_coef) * 0.1],
+        ]
+    else:
+        lr_schedule = float(ppo_cfg.learning_rate)
+        entropy_schedule = float(ppo_cfg.entropy_coef)
 
     # Se lo scenario proviene da file, passa il percorso stringa ai worker Ray invece dell'oggetto
     # serializzato per evitare di depositarlo nell'object store (avviso Ray core_worker).
@@ -63,19 +80,20 @@ def build_rllib_ppo_config(
                 module_class=ActionMaskingPPOTorchRLModule,
                 model_config=DefaultModelConfig(
                     fcnet_hiddens=list(ppo_cfg.hidden_sizes),
-                    fcnet_activation='tanh',
+                    fcnet_activation='relu',
+                    vf_share_layers=False,
                 ),
             ),
         )
         .env_runners(num_env_runners=num_env_runners)
         .learners(num_learners=0, num_gpus_per_learner=num_gpus_per_learner)
         .training(
-            lr=ppo_cfg.learning_rate,
+            lr=lr_schedule,
             gamma=ppo_cfg.gamma,
             lambda_=ppo_cfg.gae_lambda,
             clip_param=ppo_cfg.clip_epsilon,
             vf_loss_coeff=ppo_cfg.value_coef,
-            entropy_coeff=ppo_cfg.entropy_coef,
+            entropy_coeff=entropy_schedule,
             grad_clip=ppo_cfg.max_grad_norm,
             train_batch_size_per_learner=ppo_cfg.rollout_steps,
             minibatch_size=min(ppo_cfg.minibatch_size, ppo_cfg.rollout_steps),
@@ -119,6 +137,7 @@ def train_rllib_ppo(
         warnings.filterwarnings('ignore', message='.*new API stack.*')
         config = build_rllib_ppo_config(
             scenario,
+            num_iterations=num_iterations,
             region=region,
             max_arrivals=max_arrivals,
             max_time_s=max_time_s,
@@ -130,21 +149,32 @@ def train_rllib_ppo(
         algo = config.build_algo()
     history: list[dict[str, Any]] = []
     saved_path: str | None = None
+    best_return_mean: float | None = None
+    best_iteration: int | None = None
+    resolved_ckpt = str(Path(checkpoint_dir).resolve()) if checkpoint_dir is not None else None
     try:
         for _ in range(num_iterations):
             result = algo.train()
             env_runners = result.get('env_runners', {})
+            iteration = result.get('training_iteration')
+            return_mean = env_runners.get('episode_return_mean')
             history.append({
-                'training_iteration': result.get('training_iteration'),
-                'episode_return_mean': env_runners.get('episode_return_mean'),
+                'training_iteration': iteration,
+                'episode_return_mean': return_mean,
                 'episode_return_min': env_runners.get('episode_return_min'),
                 'episode_return_max': env_runners.get('episode_return_max'),
                 'episode_len_mean': env_runners.get('episode_len_mean'),
                 'num_env_steps_sampled_lifetime': result.get('num_env_steps_sampled_lifetime'),
             })
+            if return_mean is not None and (best_return_mean is None or float(return_mean) > best_return_mean):
+                best_return_mean = float(return_mean)
+                best_iteration = iteration
+                if resolved_ckpt is not None:
+                    saved = algo.save_to_path(resolved_ckpt)
+                    saved_path = str(saved)
         module = algo.get_module()
-        if checkpoint_dir is not None:
-            saved = algo.save_to_path(str(Path(checkpoint_dir).resolve()))
+        if resolved_ckpt is not None and saved_path is None:
+            saved = algo.save_to_path(resolved_ckpt)
             saved_path = str(saved)
     finally:
         algo.stop()
@@ -153,5 +183,7 @@ def train_rllib_ppo(
         'history': history,
         'module': module,
         'checkpoint_path': saved_path,
+        'best_iteration': best_iteration,
+        'best_return_mean': best_return_mean,
         'duration_s': time.perf_counter() - started_at,
     }

@@ -54,7 +54,8 @@ class _FunctionConfig:
         }
         optional = {
             'custom_image', 'max_concurrency', 'supported_archs', 'tag_pattern',
-            'tar_function_code', 'arrival_distribution', 'service_distribution', 'service_scv', 'code_load_time',
+            'tar_function_code', 'arrival_distribution', 'arrival_scv', 'arrival_phases',
+            'service_distribution', 'service_scv', 'code_load_time', 'slo_target_s',
         }
         if not isinstance(data, Mapping):
             raise ValueError('La definizione della funzione deve essere una tabella')
@@ -86,14 +87,29 @@ class _FunctionConfig:
         cpu_demand = positive_number(data['cpu_demand'], 'cpu_demand')
         max_concurrency = positive_integer(data.get('max_concurrency', 1), 'max_concurrency')
 
+        arrival_phases = None
+        if 'arrival_phases' in data:
+            raw_phases = data['arrival_phases']
+            if not isinstance(raw_phases, list) or not raw_phases:
+                raise ValueError('arrival_phases deve essere una lista non vuota di tabelle {start_s, rate}')
+            parsed_phases: list[tuple[float, float]] = []
+            for entry in raw_phases:
+                if not isinstance(entry, Mapping) or set(entry.keys()) != {'start_s', 'rate'}:
+                    raise ValueError('Ogni fase in arrival_phases richiede esattamente start_s e rate')
+                parsed_phases.append((float(entry['start_s']), float(entry['rate'])))
+            arrival_phases = tuple(parsed_phases)
+
         profile = FunctionProfile(
             arrival_rate=data['arrival_rate'],
             service_rate=data['service_rate'],
             first_arrival_time=data['first_arrival_time'],
             arrival_distribution=data.get('arrival_distribution', 'poisson'),
+            arrival_scv=data.get('arrival_scv'),
+            arrival_phases=arrival_phases,
             service_distribution=data.get('service_distribution', 'gamma'),
             service_scv=data.get('service_scv'),
             code_load_time=data.get('code_load_time', 0),
+            slo_target_s=data.get('slo_target_s'),
         )
 
         return cls(

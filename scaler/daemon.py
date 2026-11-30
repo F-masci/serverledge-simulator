@@ -125,20 +125,22 @@ class ZoneControllerDaemon:
         self._total_reward += breakdown.reward
 
         ok_outcomes = {CommandOutcome.ACCEPTED, CommandOutcome.IN_PROGRESS, CommandOutcome.COMPLETED}
+        requested = max(1, int(cmd.count))
+        accepted_nodes = (
+            len([n for n in result.node_name.split(',') if n])
+            if result.outcome in ok_outcomes and result.node_name
+            else (requested if result.outcome in ok_outcomes else 0)
+        )
         if cmd.action == ScalingActionKind.HOLD:
             self._hold_count += 1
         elif cmd.action == ScalingActionKind.SCALE_OUT:
-            self._scale_out_requested += 1
-            if result.outcome in ok_outcomes:
-                self._scale_out_accepted += 1
-            else:
-                self._scale_out_rejected += 1
+            self._scale_out_requested += requested
+            self._scale_out_accepted += accepted_nodes
+            self._scale_out_rejected += max(0, requested - accepted_nodes)
         elif cmd.action == ScalingActionKind.SCALE_IN:
-            self._scale_in_requested += 1
-            if result.outcome in ok_outcomes:
-                self._scale_in_accepted += 1
-            else:
-                self._scale_in_rejected += 1
+            self._scale_in_requested += requested
+            self._scale_in_accepted += accepted_nodes
+            self._scale_in_rejected += max(0, requested - accepted_nodes)
 
         for r in obs.rings:
             self._last_rings[r.ring_id] = {
@@ -251,6 +253,7 @@ def build_policy(
     *,
     ring_ids: tuple[str, ...],
     history_length: int,
+    max_scale_step: int = 1,
     checkpoint_path: str | None,
     scale_out_threshold: float,
     scale_in_threshold: float,
@@ -264,6 +267,7 @@ def build_policy(
             ring_ids,
             scale_out_threshold=scale_out_threshold,
             scale_in_threshold=scale_in_threshold,
+            max_scale_step=max_scale_step,
         )
     if name == 'ppo':
         if not checkpoint_path:
@@ -271,7 +275,7 @@ def build_policy(
         from .rllib import RLlibPPOPolicy
 
         obs_dim = len(ring_ids) * FEATURES_PER_RING * history_length
-        action_dim = 1 + 2 * len(ring_ids)
+        action_dim = 1 + 2 * len(ring_ids) * max_scale_step
         return RLlibPPOPolicy(
             obs_dim=obs_dim,
             action_dim=action_dim,
@@ -294,6 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument('--interval', type=float, default=5.0, help='Intervallo decisionale Delta in secondi')
     parser.add_argument('--history-length', type=int, default=1, help='Lunghezza storico osservazioni dell encoder')
+    parser.add_argument('--max-scale-step', type=int, default=1, help='Numero massimo di nodi scalabili per passo (default: 1)')
     parser.add_argument(
         '--policy',
         choices=('hold', 'threshold', 'ppo'),
@@ -305,6 +310,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--scale-in-threshold', type=float, default=0.25, help='Soglia scale-in (policy threshold)')
     parser.add_argument('--rpc-timeout', type=float, default=5.0, help='Timeout RPC gRPC in secondi')
     parser.add_argument('--command-deadline', type=float, default=0.0, help='Scadenza relativa del comando in secondi')
+    parser.add_argument('--w-k', type=float, default=1.0, help='Peso del costo infrastrutturale w_K nella reward')
+    parser.add_argument('--w-t', type=float, default=1.0, help='Peso del costo QoS w_T nella reward')
     parser.add_argument('--k-ref', type=float, default=0.01, help='Scala di riferimento K_ref per la reward')
     parser.add_argument('--d-ref', type=float, default=10.0, help='Scala di riferimento D_ref per la reward')
     parser.add_argument('--max-steps', type=int, default=None, help='Numero massimo di passi (None = infinito)')
@@ -324,6 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.policy,
         ring_ids=ring_ids,
         history_length=args.history_length,
+        max_scale_step=args.max_scale_step,
         checkpoint_path=args.checkpoint,
         scale_out_threshold=args.scale_out_threshold,
         scale_in_threshold=args.scale_in_threshold,
@@ -333,9 +341,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         region_id=args.region,
         ring_ids=ring_ids,
         policy=policy,
-        reward_config=RewardConfig(k_ref=args.k_ref, d_ref=args.d_ref),
+        reward_config=RewardConfig(
+            w_k=args.w_k,
+            w_t=args.w_t,
+            k_ref=args.k_ref,
+            d_ref=args.d_ref,
+        ),
         interval_s=args.interval,
         history_length=args.history_length,
+        max_scale_step=args.max_scale_step,
     )
 
     with GrpcScalingBackend(

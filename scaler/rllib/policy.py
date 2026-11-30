@@ -63,7 +63,8 @@ class RLlibPPOPolicy(ScalingPolicy):
                 action_space=act_space,
                 model_config=DefaultModelConfig(
                     fcnet_hiddens=list(config.hidden_sizes),
-                    fcnet_activation='tanh',
+                    fcnet_activation='relu',
+                    vf_share_layers=False,
                 ),
             )
             self._module = spec.build()

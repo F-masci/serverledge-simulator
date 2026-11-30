@@ -198,9 +198,15 @@ class RingActuator:
 
     ## Scale-Out ##
 
-    def start_scale_out(self, now: float, *, existing_names: set[str]) -> ProvisioningOp | None:
+    def start_scale_out(
+        self,
+        now: float,
+        *,
+        existing_names: set[str],
+        ignore_cooldown: bool = False,
+    ) -> ProvisioningOp | None:
         """Prenota quota e crea un'operazione di provisioning asincrona."""
-        if not self.can_scale_out(now):
+        if self.remaining_quota <= 0 or (not ignore_cooldown and not self._cooldown_ready(now)):
             return None
 
         # Genera un nome univoco nella regione che non collida con nodi esistenti o in transizione.
@@ -242,9 +248,9 @@ class RingActuator:
 
     ## Scale-In ##
 
-    def start_scale_in(self, now: float) -> DrainingOp | None:
+    def start_scale_in(self, now: float, *, ignore_cooldown: bool = False) -> DrainingOp | None:
         """Seleziona il nodo candidato, lo rimuove dal routing e avvia il drain."""
-        if not self.can_scale_in(now):
+        if self.ready_count <= self._min_nodes or (not ignore_cooldown and not self._cooldown_ready(now)):
             return None
 
         # Seleziona il nodo candidato per lo scale-in.
@@ -446,9 +452,27 @@ class RegionActuator:
     def _execute_scale_out(
         self, command: ScalingCommand, ring_act: RingActuator, now: float,
     ) -> ScalingResult:
-        """Avvia il provisioning di un nuovo nodo sul ring e notifica la simulazione."""
-        op = ring_act.start_scale_out(now, existing_names=self._all_known_node_names())
-        if op is None:
+        """Avvia il provisioning di `command.count` nuovi nodi sul ring e notifica la simulazione."""
+        requested = max(1, int(command.count))
+        existing_names = self._all_known_node_names()
+        started_ops: list[ProvisioningOp] = []
+        for idx in range(requested):
+            op = ring_act.start_scale_out(
+                now,
+                existing_names=existing_names,
+                ignore_cooldown=(idx > 0),
+            )
+            if op is None:
+                break
+            existing_names.add(op.node_name)
+            started_ops.append(op)
+            # La prenotazione della quota modifica lo stato infrastrutturale.
+            self._state_version += 1
+            # Delega alla simulazione lo scheduling (o il completamento immediato) del boot.
+            if self.on_provision_started is not None:
+                self.on_provision_started(self._region, ring_act.ring_id, op, ring_act.config.boot_time_s)
+
+        if not started_ops:
             self.rejected_commands += 1
             return ScalingResult(
                 command=command,
@@ -457,20 +481,13 @@ class RegionActuator:
                 completed_at_s=now,
             )
 
-        # La prenotazione della quota modifica lo stato infrastrutturale.
-        self._state_version += 1
-
-        # Delega alla simulazione lo scheduling (o il completamento immediato) del boot.
-        if self.on_provision_started is not None:
-            self.on_provision_started(self._region, ring_act.ring_id, op, ring_act.config.boot_time_s)
-
-        # Se boot_time_s == 0 e la callback ha completato il boot in modo sincrono,
-        # l'operazione non è più tra quelle in corso.
-        completed_sync = not ring_act.is_provisioning(op.op_id)
+        # Se boot_time_s == 0 e tutte le callback hanno completato il boot in modo sincrono,
+        # nessuna operazione resta tra quelle in corso.
+        completed_sync = all(not ring_act.is_provisioning(op.op_id) for op in started_ops)
         return ScalingResult(
             command=command,
             outcome=CommandOutcome.COMPLETED if completed_sync else CommandOutcome.IN_PROGRESS,
-            node_name=op.node_name,
+            node_name=','.join(op.node_name for op in started_ops),
             completed_at_s=now if completed_sync else None,
         )
 
@@ -509,9 +526,21 @@ class RegionActuator:
     def _execute_scale_in(
         self, command: ScalingCommand, ring_act: RingActuator, now: float,
     ) -> ScalingResult:
-        """Rimuove dal routing il nodo candidato del ring e avvia il drain fino allo spegnimento."""
-        op = ring_act.start_scale_in(now)
-        if op is None:
+        """Rimuove dal routing `command.count` nodi candidati del ring e avvia il drain fino allo spegnimento."""
+        requested = max(1, int(command.count))
+        started_ops: list[DrainingOp] = []
+        for idx in range(requested):
+            op = ring_act.start_scale_in(now, ignore_cooldown=(idx > 0))
+            if op is None:
+                break
+            started_ops.append(op)
+            # La rimozione dal routing modifica lo stato infrastrutturale.
+            self._state_version += 1
+            # Se il nodo è già idle, notifica subito la simulazione per lo spegnimento;
+            # altrimenti attende che si svuotino richieste in volo e in coda.
+            self._notify_if_drain_ready(ring_act, op, now)
+
+        if not started_ops:
             self.rejected_commands += 1
             return ScalingResult(
                 command=command,
@@ -520,19 +549,11 @@ class RegionActuator:
                 completed_at_s=now,
             )
 
-        # La rimozione dal routing modifica lo stato infrastrutturale.
-        self._state_version += 1
-
-        # Se il nodo è già idle, notifica subito la simulazione per lo spegnimento;
-        # altrimenti attende che si svuotino richieste in volo e in coda.
-        self._notify_if_drain_ready(ring_act, op, now)
-
-        # Se il nodo era già idle e shutdown_time_s == 0, il drain si è già concluso.
-        completed_sync = not ring_act.is_draining(op.op_id)
+        completed_sync = all(not ring_act.is_draining(op.op_id) for op in started_ops)
         return ScalingResult(
             command=command,
             outcome=CommandOutcome.COMPLETED if completed_sync else CommandOutcome.IN_PROGRESS,
-            node_name=op.node.key,
+            node_name=','.join(op.node.key for op in started_ops),
             completed_at_s=now if completed_sync else None,
         )
 

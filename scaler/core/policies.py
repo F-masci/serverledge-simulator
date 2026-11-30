@@ -38,8 +38,9 @@ class ThresholdBaselinePolicy(ScalingPolicy):
         *,
         scale_out_threshold: float = 0.75,
         scale_in_threshold: float = 0.25,
+        max_scale_step: int = 1,
     ) -> None:
-        self._codec = ActionCodec(ring_ids)
+        self._codec = ActionCodec(ring_ids, max_scale_step=max_scale_step)
         self._ring_ids = ring_ids
         self._scale_out_threshold = float(scale_out_threshold)
         self._scale_in_threshold = float(scale_in_threshold)

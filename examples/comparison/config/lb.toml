@@ -1,0 +1,8 @@
+api.ip = "127.0.0.1"
+api.port = 13231
+registry.area = "SIM_EDGE"
+lb.mode = "RoundRobin"
+lb.arch_awareness = true
+lb.refresh_interval = 2
+lb.telemetry.slo_mode = true
+metrics.enabled = false

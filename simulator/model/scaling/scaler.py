@@ -72,6 +72,7 @@ class Scaler:
             reward_config=config.reward,
             interval_s=config.interval_s,
             history_length=config.history_length,
+            max_scale_step=config.max_scale_step,
             rng=self._rng,
         )
 
@@ -323,6 +324,7 @@ class ThresholdScaler(Scaler):
             ring_ids,
             scale_out_threshold=config.scale_out_threshold,
             scale_in_threshold=config.scale_in_threshold,
+            max_scale_step=config.max_scale_step,
         )
         self._policy = policy
         super().__init__(
@@ -363,7 +365,7 @@ class PPOScaler(Scaler):
         managed_rings = config.rings if config.rings is not None else tuple(infra.rings.keys())
         num_rings = len(managed_rings)
         obs_dim = num_rings * FEATURES_PER_RING * config.history_length
-        action_dim = 1 + 2 * num_rings
+        action_dim = 1 + 2 * num_rings * config.max_scale_step
 
         if isinstance(agent, RLlibPPOPolicy):
             if agent.obs_dim != obs_dim or agent.action_dim != action_dim:

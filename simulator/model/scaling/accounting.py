@@ -93,8 +93,11 @@ class RegionAccounting:
                     draining=False,
                 )
 
-        # Richieste pendenti nella regione: request_id -> (enter_time_s, ring_id | None).
-        self._pending: dict[str, tuple[float, str | None]] = {}
+        # Richieste pendenti nella regione: request_id -> (enter_time_s, ring_id | None, slo_target_s | None).
+        self._pending: dict[str, tuple[float, str | None, float | None]] = {}
+        # Attivo appena viene osservata almeno una funzione con SLO configurato:
+        # in quel caso le funzioni prive di SLO non vengono considerate nel costo QoS D_t.
+        self._slo_mode = False
 
         # Accumulatori di intervallo per ring e totali regionali.
         self._interval_energy_j_by_ring: dict[str, float] = dict.fromkeys(actuator.ring_order, 0.0)
@@ -144,12 +147,13 @@ class RegionAccounting:
         """Avanza gli integrali continui di energia, allocazione e richieste pendenti fino a now."""
         if now <= self._last_time_s:
             return
-        dt = now - self._last_time_s
+        t_start = self._last_time_s
+        dt = now - t_start
         self._last_time_s = now
 
         self._advance_active_nodes(dt)
         self._advance_provisioning_nodes(dt)
-        self._advance_pending_requests(dt)
+        self._advance_pending_requests(t_start, now)
 
     def _advance_active_nodes(self, dt: float) -> None:
         """Integra energia e costo di allocazione dei nodi pronti e in drain."""
@@ -174,15 +178,30 @@ class RegionAccounting:
                     prov_count * ring_act.config.allocation_cost_per_s * dt
                 )
 
-    def _advance_pending_requests(self, dt: float) -> None:
-        """Integra il numero di richieste pendenti nel periodo `dt`."""
+    def _advance_pending_requests(self, t_start: float, t_end: float) -> None:
+        """Integra il contributo QoS delle richieste pendenti su `[t_start, t_end]`."""
         n_pending = len(self._pending)
         if n_pending <= 0:
             return
-        self._interval_wait_req_s_total += n_pending * dt
-        for _, ring_id in self._pending.values():
-            if ring_id is not None and ring_id in self._interval_wait_req_s_by_ring:
-                self._interval_wait_req_s_by_ring[ring_id] += dt
+        if not self._slo_mode:
+            dt = t_end - t_start
+            self._interval_wait_req_s_total += n_pending * dt
+            for _, ring_id, _ in self._pending.values():
+                if ring_id is not None and ring_id in self._interval_wait_req_s_by_ring:
+                    self._interval_wait_req_s_by_ring[ring_id] += dt
+            return
+
+        # Modalità SLO per funzione: integra solo l'eccesso oltre `slo_target_s`
+        # e ignora le funzioni che non hanno uno SLO configurato (`slo_s is None`).
+        for enter_t, ring_id, slo_s in self._pending.values():
+            if slo_s is None:
+                continue
+            eff_start = max(t_start, enter_t + slo_s)
+            if t_end > eff_start:
+                excess = t_end - eff_start
+                self._interval_wait_req_s_total += excess
+                if ring_id is not None and ring_id in self._interval_wait_req_s_by_ring:
+                    self._interval_wait_req_s_by_ring[ring_id] += excess
 
     ### Actuator Hooks ###
 
@@ -251,13 +270,19 @@ class RegionAccounting:
         if notification.region is None or notification.region.name != self._region.name:
             return
         self.advance_to(now)
-        self._pending[notification.request.id] = (now, None)
+        slo_s = notification.request.function.slo_target_s
+        if slo_s is not None:
+            self._slo_mode = True
+        self._pending[notification.request.id] = (now, None, slo_s)
 
     def _on_request_delivered(self, notification: RequestDelivered, now: float) -> None:
         if notification.region is None or notification.region.name != self._region.name:
             return
         self.advance_to(now)
-        self._pending.setdefault(notification.request.id, (now, None))
+        slo_s = notification.request.function.slo_target_s
+        if slo_s is not None:
+            self._slo_mode = True
+        self._pending.setdefault(notification.request.id, (now, None, slo_s))
 
     def _on_request_forwarded(self, notification: RequestForwarded, now: float) -> None:
         if notification.source_region.name != self._region.name:
@@ -270,8 +295,11 @@ class RegionAccounting:
             return
         self.advance_to(now)
         ring_id = notification.ring.id if notification.ring is not None else None
-        enter_t, prev_ring = self._pending.get(notification.request.id, (now, None))
-        self._pending[notification.request.id] = (enter_t, ring_id)
+        slo_s = notification.request.function.slo_target_s
+        if slo_s is not None:
+            self._slo_mode = True
+        enter_t, prev_ring, prev_slo = self._pending.get(notification.request.id, (now, None, slo_s))
+        self._pending[notification.request.id] = (enter_t, ring_id, prev_slo if prev_slo is not None else slo_s)
         if prev_ring is None and ring_id in self._interval_arrivals_by_ring:
             self._interval_arrivals_by_ring[ring_id] += 1
 
@@ -295,9 +323,13 @@ class RegionAccounting:
         entry = self._pending.pop(notification.request.id, None)
         enter_t = entry[0] if entry is not None else now
         fallback_ring = entry[1] if entry is not None else None
+        slo_s = entry[2] if entry is not None else notification.request.function.slo_target_s
         ring_id = notification.ring.id if notification.ring is not None else fallback_ring
+        if self._slo_mode and slo_s is None:
+            return
         age = max(0.0, now - enter_t)
-        penalty = max(0.0, self._reward_config.timeout_penalty_s - age)
+        accrued_excess = max(0.0, age - (slo_s or 0.0))
+        penalty = max(0.0, self._reward_config.timeout_penalty_s - accrued_excess)
         self._interval_rej_pen_total += penalty
         if ring_id is not None and ring_id in self._interval_rej_pen_by_ring:
             self._interval_rej_pen_by_ring[ring_id] += penalty
@@ -312,7 +344,7 @@ class RegionAccounting:
             r: joules / _JOULES_PER_KWH for r, joules in self._interval_energy_j_by_ring.items()
         }
         backlog_by_ring: dict[str, list[float]] = {r: [] for r in self._actuator.ring_order}
-        for enter_t, ring_id in self._pending.values():
+        for enter_t, ring_id, _ in self._pending.values():
             if ring_id is not None and ring_id in backlog_by_ring:
                 backlog_by_ring[ring_id].append(max(0.0, now - enter_t))
 
