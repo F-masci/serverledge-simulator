@@ -22,7 +22,7 @@ x-worker: &worker
   group_add:
     - "${LAB_DOCKER_GID:-0}"
   volumes:
-    - ../validation/config:/lab/config:ro,z
+    - ./config:/lab/config:ro,z
     - ../validation/start-serverledge.sh:/lab/start-serverledge.sh:ro,z
     - ${LAB_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
   healthcheck:
@@ -30,6 +30,19 @@ x-worker: &worker
     interval: 2s
     timeout: 2s
     retries: 30
+
+x-infracontroller: &infracontroller
+  <<: *serverledge
+  security_opt:
+    - label=disable
+  group_add:
+    - "${LAB_DOCKER_GID:-0}"
+  entrypoint: ["/usr/local/bin/infracontroller"]
+  volumes:
+    - ${LAB_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+  stop_signal: SIGTERM
+  depends_on:
+    - lb
 
 x-etcd: &etcd
   LAB_ETCD_ADDRESS: ${LAB_ETCD_ADDRESS:-etcd.serverledge.homelab.local:2379}
@@ -56,57 +69,66 @@ services:
       timeout: 2s
       retries: 15
 
-  edge-1:
+  # --- Ring 1: edge-x86 (amd64, 2 CPU, 512 MB) ---
+  x86-1:
     <<: *worker
-    command: [serverledge, /lab/config/edge-1.toml]
+    command: [serverledge, /lab/config/x86-1.toml]
     environment: { <<: *etcd, LAB_HTTP_PORT: "13300" }
-  edge-2:
+  x86-2:
     <<: *worker
-    command: [serverledge, /lab/config/edge-2.toml]
+    command: [serverledge, /lab/config/x86-2.toml]
     environment: { <<: *etcd, LAB_HTTP_PORT: "13301" }
-  edge-3:
+  x86-3:
     <<: *worker
-    command: [serverledge, /lab/config/edge-3.toml]
-    environment: { <<: *etcd, LAB_HTTP_PORT: "13309" }
-  edge-4:
+    command: [serverledge, /lab/config/x86-3.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13302" }
+
+  # --- Ring 2: edge-arm (arm64, 2 CPU, 512 MB) ---
+  arm-1:
     <<: *worker
-    command: [serverledge, /lab/config/edge-4.toml]
-    environment: { <<: *etcd, LAB_HTTP_PORT: "13310" }
-  edge-5:
+    command: [serverledge, /lab/config/arm-1.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13303" }
+  arm-2:
     <<: *worker
-    command: [serverledge, /lab/config/edge-5.toml]
-    environment: { <<: *etcd, LAB_HTTP_PORT: "13311" }
+    command: [serverledge, /lab/config/arm-2.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13304" }
+
+  # --- Ring 3: edge-highmem (amd64, 4 CPU, 1024 MB) ---
+  hm-1:
+    <<: *worker
+    command: [serverledge, /lab/config/hm-1.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13305" }
+  hm-2:
+    <<: *worker
+    command: [serverledge, /lab/config/hm-2.toml]
+    environment: { <<: *etcd, LAB_HTTP_PORT: "13306" }
 
   lb:
     <<: *server
     command: [lb, /lab/comparison-config/lb.toml]
     volumes:
-      - ../validation/config:/lab/config:ro,z
       - ./config:/lab/comparison-config:ro,z
       - ../validation/start-serverledge.sh:/lab/start-serverledge.sh:ro,z
     depends_on:
-      edge-1: { condition: service_healthy }
-      edge-2: { condition: service_healthy }
-      edge-3: { condition: service_healthy }
-      edge-4: { condition: service_healthy }
-      edge-5: { condition: service_healthy }
+      x86-1: { condition: service_healthy }
+      x86-2: { condition: service_healthy }
+      x86-3: { condition: service_healthy }
+      arm-1: { condition: service_healthy }
+      arm-2: { condition: service_healthy }
+      hm-1: { condition: service_healthy }
+      hm-2: { condition: service_healthy }
 
-  infracontroller-amd64:
-    <<: *serverledge
-    security_opt:
-      - label=disable
-    group_add:
-      - "${LAB_DOCKER_GID:-0}"
-    entrypoint: ["/usr/local/bin/infracontroller"]
+  infracontroller-x86:
+    <<: *infracontroller
     command:
       - -listen=:50051
       - -area=SIM_EDGE
-      - -ring-id=amd64
+      - -ring-id=edge-x86
       - -arch=amd64
       - -lb-url=http://127.0.0.1:13231
       - -etcd=${LAB_ETCD_ADDRESS:-etcd.serverledge.homelab.local:2379}
       - -min-nodes=1
-      - -max-nodes=10
+      - -max-nodes=6
       - -boot-time=3s
       - -idle-watts=20
       - -busy-watts=60
@@ -120,11 +142,56 @@ services:
       - -docker-security-opt=label=disable
       - -base-api-port=13320
       - -base-udp-port=19890
-    volumes:
-      - ${LAB_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-    stop_signal: SIGTERM
-    depends_on:
-      - lb
+
+  infracontroller-arm:
+    <<: *infracontroller
+    command:
+      - -listen=:50052
+      - -area=SIM_EDGE
+      - -ring-id=edge-arm
+      - -arch=arm64
+      - -lb-url=http://127.0.0.1:13231
+      - -etcd=${LAB_ETCD_ADDRESS:-etcd.serverledge.homelab.local:2379}
+      - -min-nodes=1
+      - -max-nodes=6
+      - -boot-time=3s
+      - -idle-watts=10
+      - -busy-watts=30
+      - -boot-watts=22
+      - -drain-watts=12
+      - -node-memory-mb=512
+      - -node-cpus=2.0
+      - -docker-image=serverledge-validation:local
+      - -docker-network-mode=host
+      - -docker-gid=${LAB_DOCKER_GID:-0}
+      - -docker-security-opt=label=disable
+      - -base-api-port=13340
+      - -base-udp-port=19910
+
+  infracontroller-highmem:
+    <<: *infracontroller
+    command:
+      - -listen=:50053
+      - -area=SIM_EDGE
+      - -ring-id=edge-highmem
+      - -arch=amd64
+      - -lb-url=http://127.0.0.1:13231
+      - -etcd=${LAB_ETCD_ADDRESS:-etcd.serverledge.homelab.local:2379}
+      - -min-nodes=1
+      - -max-nodes=4
+      - -boot-time=3s
+      - -idle-watts=35
+      - -busy-watts=100
+      - -boot-watts=70
+      - -drain-watts=40
+      - -node-memory-mb=1024
+      - -node-cpus=4.0
+      - -docker-image=serverledge-validation:local
+      - -docker-network-mode=host
+      - -docker-gid=${LAB_DOCKER_GID:-0}
+      - -docker-security-opt=label=disable
+      - -base-api-port=13360
+      - -base-udp-port=19930
 
   cli:
     <<: *serverledge

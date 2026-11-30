@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Registra le funzioni locali amd64 (sim_hello, sim_resize) per lo scenario di confronto.
+# Registra le 6 funzioni dello scenario multi-ring (edge-x86, edge-arm, edge-highmem).
 if [[ $# -gt 1 || ( $# -eq 1 && $1 != --update ) ]]; then
   echo "Uso: compare.sh register [--update]" >&2
   exit 2
@@ -23,5 +23,14 @@ register() {
   python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("Created") != sys.argv[1])' "$name" <<< "$result"
 }
 
-register sim_hello 'amd64*' 128 1.0 1 0.6
-register sim_resize 'amd64*' 256 0.5 2 1.0
+# Ring edge-x86
+register sim_hello 'edge-x86*' 128 1.0 1 0.6
+register sim_resize 'edge-x86*' 256 0.5 2 1.0
+
+# Ring edge-arm
+register sim_telemetry 'edge-arm*' 128 0.5 2 0.5
+register sim_ingest 'edge-arm*' 128 1.0 1 0.8
+
+# Ring edge-highmem
+register sim_analyze 'edge-highmem*' 512 1.5 2 1.5
+register sim_index 'edge-highmem*' 384 1.0 2 1.2

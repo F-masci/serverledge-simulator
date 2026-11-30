@@ -638,36 +638,64 @@ def _extract_scalable_ring_info(
     sim_scaler: dict[str, Any] | None,
     real_scaler: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Estrae i metadati del ring scalabile e delle regioni dallo scenario e dagli scaler."""
+    """Estrae i metadati dei ring scalabili e delle regioni dallo scenario e dagli scaler."""
+    from fnmatch import fnmatch
+
     primary_name = getattr(scenario, "primary_region", "edge") if scenario is not None else "edge"
     lb_mode = str(getattr(scenario, "load_balancer", "RoundRobin")) if scenario is not None else "RoundRobin"
     primary_cfg = scenario.regions.get(primary_name) if scenario is not None else None
     infra = getattr(primary_cfg, "infrastructure", None) if primary_cfg is not None else None
     rings = list(getattr(infra, "rings", ())) if infra is not None else []
+    scaler_cfg = getattr(primary_cfg, "scaler", None) if primary_cfg is not None else None
+    managed_ring_ids = set(getattr(scaler_cfg, "rings", None) or ())
+    fn_registry = getattr(scenario, "function_registry", {}) if scenario is not None else {}
 
-    scalable_ring = None
+    scalable_rings: list[dict[str, Any]] = []
     static_nodes: list[tuple[str, str, int]] = []
     for ring in rings:
         scaling = getattr(ring, "scaling", None)
         is_scalable = scaling is not None and (
-            getattr(scaling, "max_nodes", None) is None or scaling.max_nodes > len(ring.nodes)
+            getattr(scaling, "max_nodes", None) is None
+            or scaling.max_nodes > len(ring.nodes)
+            or ring.id in managed_ring_ids
         )
-        if is_scalable and scalable_ring is None:
-            scalable_ring = ring
+        if managed_ring_ids and ring.id not in managed_ring_ids:
+            is_scalable = False
+        if is_scalable:
+            m_tag = str(getattr(ring, "machine_tag", ring.id) or ring.id)
+            ring_fns = {
+                fn_name
+                for fn_name, fn_cfg in fn_registry.items()
+                if getattr(fn_cfg, "tag_pattern", None) and fnmatch(m_tag, str(fn_cfg.tag_pattern))
+            }
+            init_names = [n.name for n in ring.nodes]
+            scalable_rings.append({
+                "ring_id": ring.id,
+                "ring_arch": str(ring.arch),
+                "machine_tag": m_tag,
+                "ring_cpus": float(ring.cpus),
+                "ring_mem": int(ring.memory_mb),
+                "initial_nodes": init_names,
+                "min_nodes": int(scaling.min_nodes),
+                "max_nodes": int(scaling.max_nodes or max(len(init_names), 1)),
+                "boot_time_s": float(scaling.boot_time_s),
+                "functions": ring_fns,
+            })
         else:
             for node in ring.nodes:
                 policy = str(getattr(node, "policy", "default") or "default")
                 static_nodes.append((node.name, policy, int(getattr(ring, "memory_mb", 512))))
 
-    if scalable_ring is not None:
-        ring_id = scalable_ring.id
-        ring_arch = str(scalable_ring.arch)
-        ring_cpus = float(scalable_ring.cpus)
-        ring_mem = int(scalable_ring.memory_mb)
-        initial_node_names = [n.name for n in scalable_ring.nodes]
-        min_nodes = int(scalable_ring.scaling.min_nodes)
-        max_nodes = int(scalable_ring.scaling.max_nodes or max(len(initial_node_names), 1))
-        boot_time_s = float(scalable_ring.scaling.boot_time_s)
+    if scalable_rings:
+        first = scalable_rings[0]
+        ring_id = first["ring_id"]
+        ring_arch = first["ring_arch"]
+        ring_cpus = first["ring_cpus"]
+        ring_mem = first["ring_mem"]
+        initial_node_names = first["initial_nodes"]
+        min_nodes = first["min_nodes"]
+        max_nodes = first["max_nodes"]
+        boot_time_s = first["boot_time_s"]
     else:
         ring_id = "edge-x86"
         ring_arch = "amd64"
@@ -677,6 +705,18 @@ def _extract_scalable_ring_info(
         min_nodes = 1
         max_nodes = 10
         boot_time_s = 3.0
+        scalable_rings.append({
+            "ring_id": ring_id,
+            "ring_arch": ring_arch,
+            "machine_tag": ring_id,
+            "ring_cpus": ring_cpus,
+            "ring_mem": ring_mem,
+            "initial_nodes": initial_node_names,
+            "min_nodes": min_nodes,
+            "max_nodes": max_nodes,
+            "boot_time_s": boot_time_s,
+            "functions": set(),
+        })
 
     sim_added = int((sim_scaler or {}).get("actuator", {}).get("scale_out_completed", 0))
     sim_removed = int((sim_scaler or {}).get("actuator", {}).get("scale_in_completed", 0))
@@ -719,6 +759,7 @@ def _extract_scalable_ring_info(
         "added_count": max(sim_added, real_added),
         "scaler_mode": scaler_mode,
         "interval_s": interval_s,
+        "scalable_rings": scalable_rings,
         "static_nodes": static_nodes,
         "remote_regions": remote_regions,
     }
@@ -727,6 +768,71 @@ def _extract_scalable_ring_info(
 def _svg_architecture_schematic(info: dict[str, Any]) -> str:
     """Diagramma SVG dell'architettura Serverledge e della sua espansione dinamica."""
     w = 980
+    scalable_rings: list[dict[str, Any]] = info.get("scalable_rings") or []
+    if len(scalable_rings) > 1:
+        # Layout multi-ring: mostra i ring scalabili affiancati nella regione primaria.
+        n_rings = len(scalable_rings)
+        gap_x = 14
+        col_w = (908 - gap_x * (n_rings - 1)) / n_rings
+        chip_w = 78
+        chip_gap = 6
+        chip_h = 36
+        row_gap = 8
+        per_row = max(1, int((col_w - 24 + chip_gap) // (chip_w + chip_gap)))
+        max_init_rows = max(
+            max(1, (len(r["initial_nodes"]) + per_row - 1) // per_row)
+            for r in scalable_rings
+        )
+        ring_h = max(116, 46 + max_init_rows * chip_h + (max_init_rows - 1) * row_gap + 16)
+        primary_h = ring_h + 46
+        h = 96 + primary_h + 24
+
+        parts = [
+            f'<svg class="chart-svg" viewBox="0 0 {w} {h}" role="img" aria-label="Schema architetturale multi-ring">',
+            "<defs>",
+            '<marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            '<path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" /></marker>',
+            '<marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">'
+            '<path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" /></marker>',
+            "</defs>",
+            '<rect x="20" y="14" width="230" height="58" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" />',
+            '<text x="135" y="37" text-anchor="middle" class="svg-label-bold">Load Balancer</text>',
+            f'<text x="135" y="56" text-anchor="middle" class="svg-muted">{escape(info["lb_mode"])} · Consistent Hashing</text>',
+            '<rect x="360" y="14" width="250" height="58" rx="10" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5" />',
+            '<text x="485" y="37" text-anchor="middle" class="svg-label-bold">Zone Controller</text>',
+            f'<text x="485" y="56" text-anchor="middle" class="svg-muted">Policy {escape(info["scaler_mode"])} · Δ = {info["interval_s"]:.0f} s</text>',
+            '<rect x="720" y="14" width="240" height="58" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" />',
+            '<text x="840" y="37" text-anchor="middle" class="svg-label-bold">Infra Controllers</text>',
+            f'<text x="840" y="56" text-anchor="middle" class="svg-muted">gRPC · {n_rings} ring scalabili</text>',
+            '<line x1="250" y1="43" x2="354" y2="43" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />',
+            '<text x="302" y="35" text-anchor="middle" class="svg-axis">telemetria</text>',
+            '<line x1="610" y1="43" x2="714" y2="43" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)" />',
+            '<text x="662" y="35" text-anchor="middle" class="svg-axis">scale_out / in</text>',
+            f'<rect x="20" y="96" width="940" height="{primary_h}" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" />',
+            f'<text x="36" y="118" class="svg-label-bold">Regione primaria: {escape(info["primary_name"])}</text>',
+            '<line x1="135" y1="72" x2="135" y2="124" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr-slate)" />',
+            '<line x1="840" y1="72" x2="840" y2="124" stroke="#059669" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-green)" />',
+        ]
+        for r_idx, ring in enumerate(scalable_rings):
+            rx = 36 + r_idx * (col_w + gap_x)
+            parts.extend((
+                f'<rect x="{rx:.1f}" y="128" width="{col_w:.1f}" height="{ring_h}" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5" />',
+                f'<text x="{rx + 12:.1f}" y="148" class="svg-label-bold">{escape(ring["ring_id"])} · {escape(ring["ring_arch"])}</text>',
+                f'<text x="{rx + 12:.1f}" y="164" class="svg-muted">{ring["ring_cpus"]:.0f} CPU · {ring["ring_mem"]} MB · min {ring["min_nodes"]} / max {ring["max_nodes"]}</text>',
+            ))
+            for i, node_name in enumerate(ring["initial_nodes"]):
+                row = i // per_row
+                col = i % per_row
+                nx = rx + 12 + col * (chip_w + chip_gap)
+                ny = 176 + row * (chip_h + row_gap)
+                parts.extend((
+                    f'<rect x="{nx:.1f}" y="{ny}" width="{chip_w}" height="{chip_h}" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2" />',
+                    f'<text x="{nx + chip_w / 2:.1f}" y="{ny + 16}" text-anchor="middle" class="svg-label-bold">{escape(node_name)}</text>',
+                    f'<text x="{nx + chip_w / 2:.1f}" y="{ny + 29}" text-anchor="middle" class="svg-axis">iniziale</text>',
+                ))
+        parts.append(_SVG_CLOSE)
+        return "".join(parts)
+
     initial_nodes: list[str] = info["initial_nodes"]
     added_count: int = info["added_count"]
     static_nodes: list[tuple[str, str, int]] = info["static_nodes"]
@@ -1070,6 +1176,57 @@ def _render_architecture_section(
         return ""
     info = _extract_scalable_ring_info(scenario, sim_scaler, real_scaler)
     schematic_svg = _svg_architecture_schematic(info)
+    scalable_rings: list[dict[str, Any]] = info.get("scalable_rings") or []
+
+    if len(scalable_rings) > 1:
+        ring_names_str = ", ".join(r["ring_id"] for r in scalable_rings)
+        charts_blocks: list[str] = []
+        for ring in scalable_rings:
+            rid = ring["ring_id"]
+            r_info = {**info, **ring}
+            r_sim_ev = [e for e in (sim_scaling_events or []) if e.get("ring") == rid]
+            r_b_ev = (
+                [e for e in b_scaling_events if e.get("ring") == rid]
+                if b_scaling_events is not None
+                else None
+            )
+            r_real_scaler = (
+                {
+                    **real_scaler,
+                    "steps": [
+                        s for s in (real_scaler.get("steps") or [])
+                        if s.get("ring_id") == rid
+                    ],
+                }
+                if real_scaler is not None
+                else None
+            )
+            r_fns = ring.get("functions") or set()
+            r_arrivals = (
+                [a for a in (arrivals or []) if a.function in r_fns]
+                if r_fns
+                else arrivals
+            )
+            r_svg = _svg_pool_evolution(
+                r_info, cutoff_s, r_sim_ev, r_real_scaler,
+                arrivals=r_arrivals, b_scaling_events=r_b_ev, label_a=label_a, label_b=label_b,
+            )
+            charts_blocks.append(
+                f'<h4 style="margin: 18px 0 6px; font-size: 0.92rem;">Ring {escape(rid)} '
+                f'<span class="muted">({escape(ring["ring_arch"])} · {ring["ring_cpus"]:.0f} CPU · {ring["ring_mem"]} MB · min {ring["min_nodes"]} / max {ring["max_nodes"]})</span></h4>'
+                f'{r_svg}'
+            )
+        return f"""
+    <section id="architecture" class="card">
+      <h2>Architettura ed evoluzione del cluster</h2>
+      <p class="card-desc">Topologia multi-ring ed evoluzione dinamica dei ring scalabili ({escape(ring_names_str)}) durante l'esecuzione.</p>
+      {schematic_svg}
+      <h3 style="margin-top: 20px;">Evoluzione dei pool scalabili nel tempo</h3>
+      <p class="card-desc">Numero di nodi attivi e tasso di arrivo per ciascun ring dal tempo iniziale al cutoff t = {cutoff_s:.2f} s.</p>
+      {"".join(charts_blocks)}
+    </section>
+"""
+
     evolution_svg = _svg_pool_evolution(
         info, cutoff_s, sim_scaling_events, real_scaler,
         arrivals=arrivals, b_scaling_events=b_scaling_events, label_a=label_a, label_b=label_b,

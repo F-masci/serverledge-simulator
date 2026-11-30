@@ -231,7 +231,7 @@ cmd_run() {
   echo ""
 
   if [[ "$skip_up" -eq 0 ]]; then
-    echo "==> [1/5] Avvio del lab Serverledge (5 nodi amd64 + LB + Infra Controller)..."
+    echo "==> [1/5] Avvio del lab Serverledge (3 ring scalabili: edge-x86, edge-arm, edge-highmem)..."
     remove_managed_workers
     if [[ "$local_etcd" -eq 1 ]]; then
       run_compose 1 up -d --wait etcd
@@ -251,7 +251,7 @@ cmd_run() {
 
   if [[ "$skip_register" -eq 0 ]]; then
     echo ""
-    echo "==> [2/5] Registrazione funzioni locali (sim_hello, sim_resize)..."
+    echo "==> [2/5] Registrazione funzioni (sim_hello, sim_resize, sim_telemetry, sim_ingest, sim_analyze, sim_index)..."
     if [[ "$local_etcd" -eq 1 ]]; then
       export LAB_ETCD_ADDRESS="127.0.0.1:2379"
     fi
@@ -280,7 +280,9 @@ print(sc.reward.w_k, sc.reward.w_t, sc.reward.k_ref, sc.reward.d_ref, sc.history
     local daemon_args=(
       -m scaler.daemon
       --region SIM_EDGE
-      --ring "amd64=${scaler_addr}"
+      --ring "edge-x86=${scaler_addr}"
+      --ring "edge-arm=127.0.0.1:50052"
+      --ring "edge-highmem=127.0.0.1:50053"
       --interval "$scaler_interval"
       --history-length "$history_length"
       --max-scale-step "$max_scale_step"
