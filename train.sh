@@ -140,14 +140,23 @@ else
     TRAIN_ARGS[0]="$(realpath -- "${TRAIN_ARGS[0]}")"
   fi
   has_checkpoint=0
-  for arg in "${TRAIN_ARGS[@]}"; do
+  selected_algo="ppo"
+  for ((i = 0; i < ${#TRAIN_ARGS[@]}; i++)); do
+    arg="${TRAIN_ARGS[$i]}"
     if [[ "$arg" == "--checkpoint" || "$arg" == --checkpoint=* ]]; then
       has_checkpoint=1
-      break
+    elif [[ "$arg" == "--algo" && $((i + 1)) -lt ${#TRAIN_ARGS[@]} ]]; then
+      selected_algo="${TRAIN_ARGS[$((i + 1))]}"
+    elif [[ "$arg" == --algo=* ]]; then
+      selected_algo="${arg#*=}"
     fi
   done
   if [[ "$has_checkpoint" -eq 0 ]]; then
-    TRAIN_ARGS+=(--checkpoint "$DEFAULT_CHECKPOINT")
+    if [[ "$selected_algo" == "ddqn" ]]; then
+      TRAIN_ARGS+=(--checkpoint "checkpoints/ddqn_training")
+    else
+      TRAIN_ARGS+=(--checkpoint "$DEFAULT_CHECKPOINT")
+    fi
   fi
 fi
 

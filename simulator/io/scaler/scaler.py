@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from scaler.config import PPOConfig, RewardConfig
+from scaler.config import DDQNConfig, PPOConfig, RewardConfig
 from simulator.utils.validation import positive_integer, positive_number
 
 from .ring import RingScalingConfig
@@ -43,9 +43,11 @@ class ScalerConfig:
     max_scale_step: int = 1
     scale_out_threshold: float = 0.75
     scale_in_threshold: float = 0.25
+    scale_in_stabilization_steps: int = 3
     rings: tuple[str, ...] | None = None
     reward: RewardConfig = field(default_factory=RewardConfig)
     ppo: PPOConfig = field(default_factory=PPOConfig)
+    ddqn: DDQNConfig = field(default_factory=DDQNConfig)
     default_ring: RingScalingConfig = field(default_factory=RingScalingConfig)
 
     def __post_init__(self) -> None:
@@ -54,6 +56,7 @@ class ScalerConfig:
         positive_number(self.interval_s, 'scaler.interval_s')
         positive_integer(self.history_length, 'scaler.history_length')
         positive_integer(self.max_scale_step, 'scaler.max_scale_step')
+        positive_integer(self.scale_in_stabilization_steps, 'scaler.scale_in_stabilization_steps')
         if self.rings is not None and (not self.rings or any(not isinstance(r, str) or not r.strip() for r in self.rings)):
             raise ValueError('scaler.rings deve essere una lista non vuota di identificativi di ring')
 
@@ -79,8 +82,8 @@ class ScalerConfig:
 
         allowed = {
             'mode', 'interval_s', 'history_length', 'max_scale_step',
-            'scale_out_threshold', 'scale_in_threshold', 'rings',
-            'reward', 'ppo', 'default_ring',
+            'scale_out_threshold', 'scale_in_threshold', 'scale_in_stabilization_steps',
+            'rings', 'reward', 'ppo', 'ddqn', 'default_ring',
         }
         if not isinstance(data, Mapping) or data.keys() - allowed:
             raise ValueError(f'{prefix} ammette solo: {", ".join(sorted(allowed))}')
@@ -104,8 +107,13 @@ class ScalerConfig:
             max_scale_step=positive_integer(data.get('max_scale_step', 1), f'{prefix}.max_scale_step'),
             scale_out_threshold=float(data.get('scale_out_threshold', 0.75)),
             scale_in_threshold=float(data.get('scale_in_threshold', 0.25)),
+            scale_in_stabilization_steps=positive_integer(
+                data.get('scale_in_stabilization_steps', 3),
+                f'{prefix}.scale_in_stabilization_steps',
+            ),
             rings=parsed_rings,
             reward=RewardConfig.parse(data.get('reward'), prefix=f'{prefix}.reward'),
             ppo=PPOConfig.parse(data.get('ppo'), prefix=f'{prefix}.ppo'),
+            ddqn=DDQNConfig.parse(data.get('ddqn'), prefix=f'{prefix}.ddqn'),
             default_ring=RingScalingConfig.parse(data.get('default_ring'), prefix=f'{prefix}.default_ring'),
         )

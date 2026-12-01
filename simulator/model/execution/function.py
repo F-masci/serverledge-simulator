@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from simulator.random.distributions import (
     ArrivalProcess, DeterministicArrivalProcess, DeterministicServiceTime,
     GammaServiceTime, HyperexponentialArrivalProcess, PiecewiseArrivalProcess,
-    PoissonArrivalProcess, ServiceTime,
+    PoissonArrivalProcess, ServiceTime, TraceArrivalProcess,
 )
 from simulator.random.streams import RandomStreams
 from simulator.utils.machine_tag import matches_machine_tag, validate_tag_pattern
@@ -33,6 +33,7 @@ class FunctionProfile:
     arrival_distribution: str = 'poisson'
     arrival_scv: float | None = None
     arrival_phases: tuple[tuple[float, float], ...] | None = None
+    arrival_trace_path: str | None = None
     service_distribution: str = 'gamma'
     service_scv: float | None = None
     code_load_time: float = 0.0
@@ -46,7 +47,15 @@ class FunctionProfile:
         if self.slo_target_s is not None:
             positive_number(self.slo_target_s, 'function.slo_target_s')
 
-        one_of(self.arrival_distribution, ('poisson', 'hyperexponential', 'deterministic'), 'arrival_distribution')
+        one_of(
+            self.arrival_distribution,
+            ('poisson', 'hyperexponential', 'deterministic', 'trace'),
+            'arrival_distribution',
+        )
+        if self.arrival_distribution == 'trace' and not self.arrival_trace_path:
+            raise ValueError('arrival_trace_path è obbligatorio per arrival_distribution = "trace"')
+        if self.arrival_trace_path is not None and self.arrival_distribution != 'trace':
+            raise ValueError('arrival_trace_path è ammesso solo per arrival_distribution = "trace"')
         if self.arrival_scv is not None:
             if self.arrival_distribution != 'hyperexponential':
                 raise ValueError('arrival_scv è ammesso solo per arrival_distribution = "hyperexponential"')
@@ -74,7 +83,10 @@ class FunctionProfile:
     ) -> FunctionSampler:
         """Costruisce i campionatori del profilo per la registrazione."""
         arrivals: ArrivalProcess
-        if self.arrival_phases is not None:
+        if self.arrival_distribution == 'trace':
+            assert self.arrival_trace_path is not None
+            arrivals = TraceArrivalProcess(self.arrival_trace_path, function_name=name)
+        elif self.arrival_phases is not None:
             arrivals = PiecewiseArrivalProcess(
                 self.arrival_phases,
                 distribution=self.arrival_distribution,

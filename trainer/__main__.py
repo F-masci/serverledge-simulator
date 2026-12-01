@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
+from .ddqn import train_rllib_ddqn
 from .ppo import train_rllib_ppo
 from .report_html import render_training_html_report
 
@@ -31,6 +32,7 @@ def main() -> None:
         description='Addestra lo scaler regionale PPO tramite Gymnasium e Ray RLlib',
     )
     parser.add_argument('scenario', type=Path, help='File di scenario YAML, TOML o JSON')
+    parser.add_argument('--algo', choices=('ppo', 'ddqn'), default='ppo', help='Algoritmo RL da addestrare (default: ppo)')
     parser.add_argument('--region', type=str, default=None, help='Regione target (default: primary_region)')
     parser.add_argument('--iterations', type=int, default=10, help='Numero di iterazioni RLlib (default: 10)')
     parser.add_argument('--max-steps', type=int, default=50, help='Passi Delta massimi per episodio (default: 50)')
@@ -38,13 +40,17 @@ def main() -> None:
     parser.add_argument('--max-time', type=float, default=None, help='Orizzonte temporale episodio in secondi')
     parser.add_argument('--workers', type=int, default=4, help='Numero di EnvRunner paralleli Ray (default: 4)')
     parser.add_argument('--gpus', type=float, default=None, help='GPU per learner (default: rilevamento automatico CUDA)')
+    parser.add_argument('--randomize-workload', action='store_true', help='Abilita domain randomization su tempi e ampiezze dei picchi in training')
     parser.add_argument('--checkpoint', type=Path, default=None, help='Directory in cui salvare il checkpoint RLlib')
     parser.add_argument('--html', type=Path, default=None, help='Percorso del report HTML di addestramento (default: <checkpoint>/training_report.html)')
     parser.add_argument('--seed', type=int, default=None, help='Seed opzionale (default: seed dello scenario)')
     args = parser.parse_args()
 
     gpus = _detect_default_gpus() if args.gpus is None else args.gpus
-    print(f"Avvio training PPO: workers={args.workers}, gpus={gpus}")
+    print(
+        f"Avvio training {args.algo.upper()}: workers={args.workers}, gpus={gpus}, "
+        f"randomize_workload={args.randomize_workload}"
+    )
 
     scenario_path = _resolve_cli_path(args.scenario)
     checkpoint_dir = _resolve_cli_path(args.checkpoint) if args.checkpoint is not None else None
@@ -54,7 +60,8 @@ def main() -> None:
         else (checkpoint_dir / 'training_report.html' if checkpoint_dir is not None else None)
     )
 
-    result = train_rllib_ppo(
+    train_fn = train_rllib_ddqn if args.algo == 'ddqn' else train_rllib_ppo
+    result = train_fn(
         scenario_path,
         num_iterations=args.iterations,
         region=args.region,
@@ -64,6 +71,7 @@ def main() -> None:
         num_env_runners=args.workers,
         num_gpus_per_learner=gpus,
         checkpoint_dir=checkpoint_dir,
+        randomize_workload=args.randomize_workload,
         seed=args.seed,
     )
     for row in result['history']:

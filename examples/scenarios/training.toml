@@ -186,6 +186,20 @@ ppo_epochs = 6
 minibatch_size = 128
 training = false
 
+[regions.edge.scaler.ddqn]
+checkpoint_path = "checkpoints/ddqn_training"
+deterministic = true
+hidden_sizes = [128, 128]
+learning_rate = 0.0005
+gamma = 0.92
+buffer_size = 50000
+batch_size = 128
+num_steps_sampled_before_learning_starts = 500
+target_network_update_freq = 250
+epsilon_start = 1.0
+epsilon_end = 0.05
+dueling = true
+
 # --- Regione unica: edge (SIM_EDGE) ---
 # Ring 1: edge-x86 (amd64, 3 nodi iniziali, min=1, max=6)
 

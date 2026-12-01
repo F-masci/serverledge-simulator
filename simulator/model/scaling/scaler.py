@@ -135,7 +135,15 @@ class Scaler:
                 seed=seed, stream_id=stream_id, agent=agent,
             )
 
-        # Se la modalità è DDQN o RAINBOW, creare un'istanza di _UnavailableScaler
+        # Se la modalità è DDQN, creare un'istanza di DDQNScaler
+        if config.mode is ScalerMode.DDQN:
+            return DDQNScaler(
+                config, region=region, ring_configs=ring_configs,
+                actuator_bindings=actuator_bindings,
+                seed=seed, stream_id=stream_id, agent=agent,
+            )
+
+        # Se la modalità è RAINBOW, non ancora disponibile
         raise NotImplementedError(f'Scaler {config.mode} non ancora disponibile nel simulatore')
 
     ### Components ###
@@ -324,6 +332,7 @@ class ThresholdScaler(Scaler):
             ring_ids,
             scale_out_threshold=config.scale_out_threshold,
             scale_in_threshold=config.scale_in_threshold,
+            scale_in_stabilization_steps=config.scale_in_stabilization_steps,
             max_scale_step=config.max_scale_step,
         )
         self._policy = policy
@@ -403,6 +412,68 @@ class PPOScaler(Scaler):
         }
 
 
+class DDQNScaler(Scaler):
+    """Scaler regionale basato su Ray RLlib Double DQN (PyTorch RLModule con action masking)."""
+
+    mode = ScalerMode.DDQN
+
+    def __init__(
+        self,
+        config: ScalerConfig,
+        *,
+        region: 'Region',
+        ring_configs: Mapping[str, RingScalingConfig] | None = None,
+        actuator_bindings: 'ActuatorBindings | None' = None,
+        seed: int = 12345,
+        stream_id: str | None = None,
+        agent: Any = None,
+    ) -> None:
+        from scaler.contracts import FEATURES_PER_RING
+        from scaler.rllib import RLlibDDQNPolicy
+
+        infra = region.infrastructure
+        assert infra is not None
+        managed_rings = config.rings if config.rings is not None else tuple(infra.rings.keys())
+        num_rings = len(managed_rings)
+        obs_dim = num_rings * FEATURES_PER_RING * config.history_length
+        action_dim = 1 + 2 * num_rings * config.max_scale_step
+
+        if isinstance(agent, RLlibDDQNPolicy):
+            if agent.obs_dim != obs_dim or agent.action_dim != action_dim:
+                raise ValueError(
+                    f'Policy RLlib DDQN incompatibile: atteso ({obs_dim}, {action_dim}), '
+                    f'ricevuto ({agent.obs_dim}, {agent.action_dim})'
+                )
+            policy = agent
+        else:
+            policy = RLlibDDQNPolicy(
+                obs_dim=obs_dim,
+                action_dim=action_dim,
+                config=config.ddqn,
+                module=agent,
+                seed=seed,
+            )
+
+        self._policy = policy
+        super().__init__(
+            config, region=region, policy=policy, ring_configs=ring_configs,
+            actuator_bindings=actuator_bindings,
+            seed=seed, stream_id=stream_id,
+        )
+
+    @property
+    def policy(self) -> Any:
+        """Espone il wrapper di inferenza RLlib DDQN sottostante."""
+        return self._policy
+
+    def _algorithm_metrics(self) -> dict[str, Any]:
+        return {
+            'backend': 'ray.rllib.ddqn',
+            'deterministic': self._config.ddqn.deterministic,
+            'checkpoint_path': self._config.ddqn.checkpoint_path,
+        }
+
+
 class _UnavailableScaler(Scaler):
     """Segnaposto per algoritmi RL previsti nella tesi ma non ancora implementati."""
 
@@ -411,10 +482,6 @@ class _UnavailableScaler(Scaler):
 
     def _raise_unavailable(self) -> Never:
         raise NotImplementedError(f'Scaler {self.mode} non ancora disponibile nel simulatore')
-
-
-class DDQNScaler(_UnavailableScaler):
-    mode = ScalerMode.DDQN
 
 
 class RainbowScaler(_UnavailableScaler):

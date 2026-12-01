@@ -55,7 +55,8 @@ class _FunctionConfig:
         optional = {
             'custom_image', 'max_concurrency', 'supported_archs', 'tag_pattern',
             'tar_function_code', 'arrival_distribution', 'arrival_scv', 'arrival_phases',
-            'service_distribution', 'service_scv', 'code_load_time', 'slo_target_s',
+            'arrival_trace_path', 'service_distribution', 'service_scv', 'code_load_time',
+            'slo_target_s',
         }
         if not isinstance(data, Mapping):
             raise ValueError('La definizione della funzione deve essere una tabella')
@@ -106,6 +107,7 @@ class _FunctionConfig:
             arrival_distribution=data.get('arrival_distribution', 'poisson'),
             arrival_scv=data.get('arrival_scv'),
             arrival_phases=arrival_phases,
+            arrival_trace_path=data.get('arrival_trace_path'),
             service_distribution=data.get('service_distribution', 'gamma'),
             service_scv=data.get('service_scv'),
             code_load_time=data.get('code_load_time', 0),

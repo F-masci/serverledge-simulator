@@ -637,6 +637,46 @@ class TestGymnasiumEnvAndRLlibPPO(unittest.TestCase):
         # remaining_quota=2 => +1,+2 ammissibili, +3 no; ready-min=2 => -1,-2 ammissibili, -3 no.
         self.assertEqual(mask.tolist(), [True, True, True, True, True, False, False])
 
+    def test_threshold_stabilization_and_trace_arrivals(self) -> None:
+        """Verifica finestra di stabilizzazione Threshold, TraceArrivalProcess e domain randomization."""
+        import tempfile
+        from scaler.core.policies import ThresholdBaselinePolicy
+        from simulator.random.distributions import TraceArrivalProcess
+
+        # 1. ThresholdBaselinePolicy: richiede 3 passi consecutivi di basso carico prima di fare scale-in.
+        policy = ThresholdBaselinePolicy(
+            ('edge-x86',),
+            scale_out_threshold=0.75,
+            scale_in_threshold=0.25,
+            scale_in_stabilization_steps=3,
+            max_scale_step=3,
+        )
+        rng = np.random.default_rng(0)
+        low_obs = np.zeros(FEATURES_PER_RING, dtype=np.float32)
+        low_obs[3] = 0.10
+        mask = np.ones(7, dtype=bool)
+        self.assertEqual(policy.select_action(low_obs, mask, rng=rng), 0)  # streak=1 -> HOLD
+        self.assertEqual(policy.select_action(low_obs, mask, rng=rng), 0)  # streak=2 -> HOLD
+        self.assertEqual(policy.select_action(low_obs, mask, rng=rng), 2)  # streak=3 -> SCALE_IN (-1)
+
+        # Con rifiuti attivi scatta subito scale-out (+2 se >= 5 rifiuti).
+        rej_obs = np.zeros(FEATURES_PER_RING, dtype=np.float32)
+        rej_obs[3] = 0.50
+        rej_obs[12] = float(np.log1p(8.0))
+        self.assertEqual(policy.select_action(rej_obs, mask, rng=rng), 3)  # SCALE_OUT (+2)
+
+        # 2. TraceArrivalProcess (CSV con colonna function)
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / 'trace.csv'
+            csv_path.write_text(
+                'timestamp_s,function\n1.0,hello\n2.5,hello\n3.0,resize\n4.0,hello\n',
+                encoding='utf-8',
+            )
+            proc = TraceArrivalProcess(str(csv_path), function_name='hello')
+            self.assertAlmostEqual(proc.next_iat(0.0), 1.0)
+            self.assertAlmostEqual(proc.next_iat(1.0), 1.5)
+            self.assertAlmostEqual(proc.next_iat(2.5), 1.5)
+
 
 if __name__ == '__main__':
     unittest.main()

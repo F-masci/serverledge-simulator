@@ -436,6 +436,52 @@ cmd_down() {
   (cd -- "$COMPARISON_DIR" && docker compose --profile local-etcd down)
 }
 
+cmd_benchmark() {
+  local scenario="$DEFAULT_SCENARIO"
+  local modes="Hold,Threshold,PPO"
+  local seeds="10"
+  local base_seed="99000"
+  local arrivals="3200"
+  local output_dir=""
+  local auto_open=1
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --scenario) scenario="$2"; shift 2 ;;
+      --modes) modes="$2"; shift 2 ;;
+      --seeds) seeds="$2"; shift 2 ;;
+      --base-seed) base_seed="$2"; shift 2 ;;
+      --arrivals) arrivals="$2"; shift 2 ;;
+      --output-dir) output_dir="$2"; shift 2 ;;
+      --no-open) auto_open=0; shift ;;
+      -e|--env) CONDA_ENV_NAME="$2"; shift 2 ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "Opzione sconosciuta per 'benchmark': $1" >&2; exit 2 ;;
+    esac
+  done
+
+  if [[ "$scenario" != /* ]]; then
+    scenario="$(cd -- "$(dirname -- "$scenario")" && pwd)/$(basename -- "$scenario")"
+  fi
+  if [[ -z "$output_dir" ]]; then
+    output_dir="$COMPARISON_DIR/results/$(date +%Y%m%d-%H%M%S)-benchmark"
+  fi
+  mkdir -p "$output_dir"
+
+  activate_conda_env "$CONDA_ENV_NAME"
+  (cd -- "$ROOT_DIR" && python "$COMPARISON_DIR/benchmark.py" \
+    --scenario "$scenario" \
+    --modes "$modes" \
+    --seeds "$seeds" \
+    --base-seed "$base_seed" \
+    --arrivals "$arrivals" \
+    --output-dir "$output_dir")
+
+  if [[ "$auto_open" -eq 1 && -f "$output_dir/benchmark.html" ]]; then
+    open_html_report "$output_dir/benchmark.html"
+  fi
+}
+
 SUBCOMMAND="${1:-run}"
 if [[ "$SUBCOMMAND" == -* ]]; then
   case "$SUBCOMMAND" in
@@ -449,6 +495,7 @@ fi
 case "$SUBCOMMAND" in
   run) cmd_run "$@" ;;
   sim) cmd_sim "$@" ;;
+  benchmark) cmd_benchmark "$@" ;;
   up) cmd_up "$@" ;;
   down) cmd_down "$@" ;;
   register) (cd -- "$COMPARISON_DIR" && bash register-functions.sh "$@") ;;

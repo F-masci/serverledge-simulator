@@ -28,6 +28,7 @@ def build_rllib_ppo_config(
     max_steps: int | None = 50,
     num_env_runners: int = 0,
     num_gpus_per_learner: float = 0.0,
+    randomize_workload: bool = False,
     seed: int | None = None,
 ) -> RLlibPPOConfig:
     """Costruisce una `ray.rllib.algorithms.ppo.PPOConfig` pronta per addestrare sullo scenario."""
@@ -64,6 +65,7 @@ def build_rllib_ppo_config(
         'max_arrivals': max_arrivals,
         'max_time_s': max_time_s,
         'max_steps': max_steps,
+        'randomize_workload': randomize_workload,
         'seed': seed if seed is not None else loaded.seed,
     }
 
@@ -114,6 +116,7 @@ def train_rllib_ppo(
     num_env_runners: int = 0,
     num_gpus_per_learner: float = 0.0,
     checkpoint_dir: str | Path | None = None,
+    randomize_workload: bool = False,
     seed: int | None = None,
 ) -> dict[str, Any]:
     """
@@ -144,6 +147,7 @@ def train_rllib_ppo(
             max_steps=max_steps,
             num_env_runners=num_env_runners,
             num_gpus_per_learner=num_gpus_per_learner,
+            randomize_workload=randomize_workload,
             seed=seed,
         )
         algo = config.build_algo()

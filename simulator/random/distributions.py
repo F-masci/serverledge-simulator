@@ -181,6 +181,95 @@ class PiecewiseArrivalProcess(ArrivalProcess):
             return (t + dt) - now
 
 
+class TraceArrivalProcess(ArrivalProcess):
+    """Processo di arrivo guidato da una traccia esterna (CSV o JSONL, es. Azure Functions).
+
+    Formati supportati:
+      - CSV con intestazione: colonna `arrival_s` / `timestamp_s` / `time_s` (e opzionale
+        colonna `function` per filtrare per nome funzione) oppure singola colonna numerica.
+      - JSONL: oggetti con chiave `arrival_s` / `timestamp_s` / `time_s` (e opzionale `function`).
+
+    Se la simulazione supera l'ultimo timestamp della traccia, la sequenza riparte ciclicamente.
+    """
+
+    def __init__(self, trace_path: str, *, function_name: str | None = None) -> None:
+        import csv
+        import json
+        from pathlib import Path
+
+        path = Path(trace_path)
+        if not path.is_file():
+            raise ValueError(f'File traccia arrivi non trovato: {trace_path}')
+
+        timestamps: list[float] = []
+        suffix = path.suffix.lower()
+        if suffix == '.jsonl':
+            with path.open(encoding='utf-8') as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    obj = json.loads(line)
+                    if function_name is not None and 'function' in obj and obj['function'] != function_name:
+                        continue
+                    for key in ('arrival_s', 'timestamp_s', 'time_s'):
+                        if key in obj:
+                            timestamps.append(float(obj[key]))
+                            break
+        else:
+            with path.open(encoding='utf-8', newline='') as fh:
+                sample = fh.readline()
+                fh.seek(0)
+                first_tok = sample.split(',')[0].strip()
+                has_header = False
+                try:
+                    float(first_tok)
+                except ValueError:
+                    has_header = True
+
+                if has_header:
+                    reader = csv.DictReader(fh)
+                    for row in reader:
+                        if function_name is not None and 'function' in row and row['function'] and row['function'].strip() != function_name:
+                            continue
+                        for key in ('arrival_s', 'timestamp_s', 'time_s'):
+                            if key in row and row[key] not in (None, ''):
+                                timestamps.append(float(row[key]))
+                                break
+                else:
+                    for raw_line in fh:
+                        tok = raw_line.strip().split(',')[0].strip()
+                        if tok:
+                            timestamps.append(float(tok))
+
+        if not timestamps:
+            raise ValueError(
+                f'Nessun timestamp valido trovato nella traccia {trace_path}'
+                + (f' per la funzione {function_name!r}' if function_name else '')
+            )
+        timestamps.sort()
+        self._timestamps = tuple(timestamps)
+        self._span_s = max(self._timestamps[-1] - self._timestamps[0], 1e-3)
+        self._cursor = 0
+        self._cycle = 0
+
+    @property
+    def rate(self) -> float:
+        return len(self._timestamps) / self._span_s
+
+    def next_iat(self, now: float = 0.0) -> float:
+        """Restituisce l'intervallo fino al prossimo timestamp nella traccia."""
+        n = len(self._timestamps)
+        while True:
+            t_target = self._timestamps[self._cursor] + self._cycle * self._span_s
+            self._cursor += 1
+            if self._cursor >= n:
+                self._cursor = 0
+                self._cycle += 1
+            if t_target >= now:
+                return max(0.0, t_target - now)
+
+
 ##################################
 ### Service time distributions ###
 ##################################

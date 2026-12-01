@@ -68,10 +68,14 @@ class ServerledgeScalingEnv(gym.Env):
         if not scaler_cfg.is_enabled:
             scaler_cfg = ScalerConfig(mode=ScalerMode.PPO)
             self._base_scenario = self._copy_scenario(self._base_scenario, scaler=scaler_cfg)
-        # In addestramento le azioni arrivano da RLlib: ignora l'eventuale checkpoint_path di output
+        # In addestramento le azioni arrivano da RLlib: ignora eventuali checkpoint_path di output
         # così da non fallire prima che il checkpoint venga creato.
-        if scaler_cfg.ppo.checkpoint_path is not None:
-            scaler_cfg = replace(scaler_cfg, ppo=replace(scaler_cfg.ppo, checkpoint_path=None))
+        if scaler_cfg.ppo.checkpoint_path is not None or scaler_cfg.ddqn.checkpoint_path is not None:
+            scaler_cfg = replace(
+                scaler_cfg,
+                ppo=replace(scaler_cfg.ppo, checkpoint_path=None),
+                ddqn=replace(scaler_cfg.ddqn, checkpoint_path=None),
+            )
             if region_cfg.scaler is not None:
                 updated_regions = dict(self._base_scenario.regions)
                 updated_regions[self._region_name] = replace(region_cfg, scaler=scaler_cfg)
@@ -85,6 +89,7 @@ class ServerledgeScalingEnv(gym.Env):
         self._max_steps: int | None = cfg.get('max_steps')
         if self._max_arrivals is None and self._max_time_s is None and self._max_steps is None:
             self._max_steps = 50
+        self._randomize_workload: bool = bool(cfg.get('randomize_workload', False))
         self._base_seed: int | None = cfg.get('seed')
 
         # Deriva dimensioni di osservazione e spazio azioni direttamente dallo scenario.
@@ -265,7 +270,43 @@ class ServerledgeScalingEnv(gym.Env):
         return new_scenario
 
     def _scenario_with_seed(self, seed: int) -> Scenario:
-        """Restituisce una copia dello scenario con il seed aggiornato e nuovi flussi PRNG."""
-        if seed == self._base_scenario.seed:
-            return self._base_scenario
-        return self._copy_scenario(self._base_scenario, seed=seed)
+        """Restituisce una copia dello scenario con seed aggiornato e (se abilitata) domain randomization."""
+        if not self._randomize_workload:
+            if seed == self._base_scenario.seed:
+                return self._base_scenario
+            return self._copy_scenario(self._base_scenario, seed=seed)
+
+        rng = np.random.default_rng(int(seed) ^ 0x5A5A5A)
+        randomized_fns = []
+        for fn in self._base_scenario.function_registry.values():
+            prof = fn.profile
+            if prof.arrival_phases is not None:
+                # Sposta i confini di fase (eccetto start=0) di +-15 s e scala i tassi in [0.75, 1.30].
+                shift = float(rng.uniform(-15.0, 15.0))
+                new_phases: list[tuple[float, float]] = []
+                prev_t = -1.0
+                for idx, (start_s, rate) in enumerate(prof.arrival_phases):
+                    t_s = 0.0 if (idx == 0 and start_s == 0.0) else max(prev_t + 5.0, start_s + shift)
+                    r_scaled = max(0.05, rate * float(rng.uniform(0.75, 1.30)))
+                    new_phases.append((round(t_s, 2), r_scaled))
+                    prev_t = t_s
+                new_prof = replace(prof, arrival_phases=tuple(new_phases))
+            else:
+                new_prof = replace(prof, arrival_rate=max(0.05, prof.arrival_rate * float(rng.uniform(0.80, 1.25))))
+            randomized_fns.append(replace(fn, profile=new_prof, sampler=None))
+
+        new_scenario = object.__new__(Scenario)
+        object.__setattr__(new_scenario, 'seed', seed)
+        object.__setattr__(new_scenario, 'load_balancer', self._base_scenario.load_balancer)
+        object.__setattr__(new_scenario, 'load_balancer_replicas', self._base_scenario.load_balancer_replicas)
+        object.__setattr__(new_scenario, 'load_balancer_resource_cache', self._base_scenario.load_balancer_resource_cache)
+        object.__setattr__(new_scenario, 'load_balancer_refresh_interval_s', self._base_scenario.load_balancer_refresh_interval_s)
+        object.__setattr__(new_scenario, 'scaler', self._base_scenario.scaler)
+        object.__setattr__(new_scenario, 'scheduler', self._base_scenario.scheduler)
+        object.__setattr__(new_scenario, 'containers', self._base_scenario.containers)
+        object.__setattr__(new_scenario, 'primary_region', self._base_scenario.primary_region)
+        object.__setattr__(new_scenario, 'regions', self._base_scenario.regions)
+        object.__setattr__(new_scenario, 'invocation', self._base_scenario.invocation)
+        registry = new_scenario._register_functions(randomized_fns)
+        object.__setattr__(new_scenario, 'function_registry', dict(registry))
+        return new_scenario

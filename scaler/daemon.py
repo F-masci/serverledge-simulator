@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .config import PPOConfig, RewardConfig
+from .config import DDQNConfig, PPOConfig, RewardConfig
 from .contracts import (
     CommandOutcome,
     FEATURES_PER_RING,
@@ -281,6 +281,18 @@ def build_policy(
             action_dim=action_dim,
             config=PPOConfig(checkpoint_path=checkpoint_path, deterministic=True),
         )
+    if name == 'ddqn':
+        if not checkpoint_path:
+            raise ValueError('--checkpoint è obbligatorio con --policy ddqn')
+        from .rllib import RLlibDDQNPolicy
+
+        obs_dim = len(ring_ids) * FEATURES_PER_RING * history_length
+        action_dim = 1 + 2 * len(ring_ids) * max_scale_step
+        return RLlibDDQNPolicy(
+            obs_dim=obs_dim,
+            action_dim=action_dim,
+            config=DDQNConfig(checkpoint_path=checkpoint_path, deterministic=True),
+        )
     raise ValueError(f'Policy non supportata: {policy_name!r}')
 
 
@@ -301,7 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--max-scale-step', type=int, default=1, help='Numero massimo di nodi scalabili per passo (default: 1)')
     parser.add_argument(
         '--policy',
-        choices=('hold', 'threshold', 'ppo'),
+        choices=('hold', 'threshold', 'ppo', 'ddqn'),
         default='threshold',
         help='Policy decisionale da eseguire',
     )
