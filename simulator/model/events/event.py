@@ -1,13 +1,19 @@
 """Contratto base degli eventi di simulazione e occorrenze nel calendario."""
 
+from __future__ import annotations
+
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from simulator.core.simulation import SimulationContext
 
+
+######################
+### Event contract ###
+######################
 
 @dataclass(frozen=True, kw_only=True)
 class Event(ABC):
@@ -18,20 +24,25 @@ class Event(ABC):
     e può pianificare ulteriori eventi.
     """
 
-    ctx: 'SimulationContext' = field(repr=False, compare=False)
+    ctx: SimulationContext = field(repr=False, compare=False)
 
     @abstractmethod
     def execute(self) -> None:
         """Modifica il modello e può pianificare ulteriori eventi."""
 
 
-class EventStatus(Enum):
+class EventStatus(StrEnum):
     """Stati di un'occorrenza di evento nel calendario."""
+
     PENDING = 'pending'    # In attesa di essere eseguita dal motore.
     RUNNING = 'running'    # In corso di esecuzione.
     EXECUTED = 'executed'  # Eseguita con successo.
     FAILED = 'failed'      # Terminata con un'eccezione durante l'esecuzione.
 
+
+#######################
+### Scheduled event ###
+#######################
 
 class ScheduledEvent:
     """
@@ -41,7 +52,7 @@ class ScheduledEvent:
     all'interno del contesto della replica.
     """
 
-    def __init__(self, event: Event, *, ctx: 'SimulationContext') -> None:
+    def __init__(self, event: Event, *, ctx: SimulationContext) -> None:
         # Verifica che l'evento appartenga allo stesso contesto del calendario.
         if event.ctx is not ctx:
             raise ValueError('Evento e calendario devono condividere lo stesso contesto')

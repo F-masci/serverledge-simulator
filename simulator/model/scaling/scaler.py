@@ -13,7 +13,7 @@ from scaler.contracts import ScalingCommand, ScalingPolicy, ScalingResult, ZoneO
 from scaler.core import ZoneController
 
 from .accounting import IntervalSnapshot, RegionAccounting
-from .actuator import RegionActuator
+from .actuator import DrainingOp, ProvisioningOp, RegionActuator
 
 if TYPE_CHECKING:
     from ray.rllib.core.rl_module.rl_module import RLModule
@@ -222,15 +222,15 @@ class Scaler:
         ctx.engine.schedule_after(self._config.interval_s, ScalerStepEvent(ctx=ctx, region=self._region))
         return result
 
-    def complete_provisioning(self, ring_id: str, op_id: str, now: float) -> None:
+    def complete_provisioning(self, op: ProvisioningOp, now: float) -> None:
         """Gestisce il completamento o fallimento del boot di un nodo."""
         self._accounting.advance_to(now)
-        self._actuator.complete_provisioning(ring_id, op_id)
+        self._actuator.complete_provisioning(op)
 
-    def complete_drain(self, ring_id: str, op_id: str, now: float) -> None:
+    def complete_drain(self, op: DrainingOp, now: float) -> None:
         """Gestisce il rilascio definitivo di un nodo al termine del drain."""
         self._accounting.advance_to(now)
-        node = self._actuator.complete_drain(ring_id, op_id)
+        node = self._actuator.complete_drain(op)
         if node is not None:
             self._accounting.complete_drain(node.key, now)
 

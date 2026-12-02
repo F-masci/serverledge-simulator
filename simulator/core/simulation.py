@@ -397,7 +397,7 @@ class Simulation:
         Se `boot_time_s == 0`, completa l'operazione immediatamente nello stesso istante.
         """
         # Evento di provisioning che verrà eseguito dopo il tempo di boot.
-        event = NodeProvisionedEvent(ctx=self._ctx, region=region, ring_id=ring_id, op_id=op.op_id)
+        event = NodeProvisionedEvent(ctx=self._ctx, region=region, op=op)
         
         # Se il tempo di boot è nullo, esegue immediatamente l'evento nello stesso istante simulato.
         if boot_time_s <= 0.0:
@@ -450,7 +450,7 @@ class Simulation:
         Se `shutdown_time_s == 0`, spegne il nodo immediatamente nello stesso istante.
         """
         # Evento di spegnimento che verrà eseguito dopo il tempo di shutdown.
-        event = NodeDrainedEvent(ctx=self._ctx, region=region, ring_id=ring_id, op_id=op.op_id)
+        event = NodeDrainedEvent(ctx=self._ctx, region=region, op=op)
 
         # Se il tempo di spegnimento è nullo, esegue immediatamente l'evento nello stesso istante simulato.
         if shutdown_time_s <= 0.0:

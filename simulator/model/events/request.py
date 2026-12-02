@@ -5,15 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .event import Event
 from ..execution.function import Function
 from ..execution.request import Request
+from .event import Event
 
 if TYPE_CHECKING:
     from simulator.bindings import RequestBindings
+
     from ..topology.node import Node
     from ..topology.region import Region
 
+
+################################
+### Request lifecycle events ###
+################################
 
 @dataclass(frozen=True)
 class ArrivalEvent(Event):
@@ -21,12 +26,12 @@ class ArrivalEvent(Event):
 
     function: Function
     entry_region: Region
-    entry_node: 'Node | None'
-    request_bindings: 'RequestBindings | None' = None
+    entry_node: Node | None
+    request_bindings: RequestBindings | None = None
 
     def execute(self) -> None:
         """Pianifica il prossimo arrivo e invia la richiesta alla regione di ingresso."""
-        engine = self.ctx.engine
+        now = self.ctx.now
         sampler = self.function.sampler
         if sampler is None:
             raise RuntimeError("La funzione dell'arrivo deve avere un campionatore")
@@ -34,13 +39,14 @@ class ArrivalEvent(Event):
         # TODO: campionare servizio e cold start dopo il placement, da profili
         # calibrati per funzione e destinazione (architettura, capacità e carico).
         # Calibrare anche la latenza di offloading per tratta con misure del reale.
-        arrival_time = engine.now
         service_duration = sampler.service.sample()
         can_offload = self.ctx.scenario.invocation.can_offload
 
         # Crea la richiesta con i parametri campionati e applica subito i suoi binding.
         request = Request(
-            self.function, service_duration=service_duration, arrival_time=arrival_time,
+            self.function,
+            service_duration=service_duration,
+            arrival_time=now,
             can_offload=can_offload,
         )
         if self.request_bindings is not None:
@@ -50,13 +56,13 @@ class ArrivalEvent(Event):
         self.ctx.observer.notify_arrival(request, region=self.entry_region)
 
         # Pianifica il prossimo arrivo secondo l'interarrivo campionato.
-        next_time = engine.now + sampler.arrivals.next_iat(engine.now)
-        if next_time <= engine.now:
+        next_time = now + sampler.arrivals.next_iat(now)
+        if next_time <= now:
             raise ValueError('Interarrivo troppo piccolo per avanzare il tempo simulato')
-        engine.schedule(next_time, self)
+        self.ctx.engine.schedule(next_time, self)
 
         # Inoltra la richiesta nella regione di ingresso.
-        self.entry_region.submit(request, now=engine.now, node=self.entry_node)
+        self.entry_region.submit(request, now=now, node=self.entry_node)
 
 
 @dataclass(frozen=True)
@@ -86,20 +92,19 @@ class CompletionEvent(Event):
 
     def execute(self) -> None:
         """Termina il servizio e pianifica l'eventuale ritorno della risposta."""
-        now = self.ctx.engine.now
+        now = self.ctx.now
         request = self.request
         if not request.is_accepted:
             raise ValueError('Solo una richiesta accettata può essere completata')
 
-        # Se la richiesta ha un ritardo di ritorno,
-        # pianifica l'evento di risposta dopo il ritardo.
+        # Se la richiesta prevede un ritardo di ritorno, pianifica l'evento di risposta.
         if request.return_delay > 0:
             request.begin_response(now)
-            self.ctx.engine.schedule_after(request.return_delay, ResponseEvent(ctx=self.ctx, request=request))
+            response_event = ResponseEvent(ctx=self.ctx, request=request)
+            self.ctx.engine.schedule_after(request.return_delay, response_event)
             return
 
-        # Se la richiesta non ha un ritardo di ritorno, completa immediatamente la richiesta.
-        # La notifica di completamento viene invocata dalla callback on_completed della richiesta.
+        # Senza ritardo di ritorno completa subito la richiesta; on_completed notifica l'osservatore.
         request.complete(now)
 
 

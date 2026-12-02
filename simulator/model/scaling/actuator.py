@@ -491,16 +491,16 @@ class RegionActuator:
             completed_at_s=now if completed_sync else None,
         )
 
-    def complete_provisioning(self, ring_id: str, op_id: str) -> Node | None:
+    def complete_provisioning(self, op: ProvisioningOp) -> Node | None:
         """Completa (o fa fallire) un'operazione di provisioning al termine di boot_time_s."""
 
-        # Recupera il ring e l'operazione pendente; ignora notifiche duplicate o per ring sconosciuti.
-        ring_act = self._rings.get(ring_id)
+        # Recupera il ring e rimuove l'operazione pendente; ignora notifiche duplicate o per ring sconosciuti.
+        ring_act = self._rings.get(op.ring_id)
         if ring_act is None:
             return None
 
-        op = ring_act.pop_provisioning(op_id)
-        if op is None:
+        pending = ring_act.pop_provisioning(op.op_id)
+        if pending is None:
             return None
 
         # --- Percorso 1: fallimento stocastico del provisioning del provider ---
@@ -513,7 +513,7 @@ class RegionActuator:
         # --- Percorso 2: boot completato, delega la creazione del nodo alla simulazione ---
         if self.on_provision_completed is None:
             raise RuntimeError(f'Callback on_provision_completed non configurata sull\'attuatore della regione {self._region.name}')
-        node = self.on_provision_completed(self._region, ring_id, op.node_name)
+        node = self.on_provision_completed(self._region, pending.ring_id, pending.node_name)
 
         # Aggiorna contatori e versione dello stato infrastrutturale.
         ring_act.scale_out_completed += 1
@@ -589,27 +589,27 @@ class RegionActuator:
 
         self._notify_if_drain_ready(ring_act, op, now)
 
-    def complete_drain(self, ring_id: str, op_id: str) -> Node | None:
+    def complete_drain(self, op: DrainingOp) -> Node | None:
         """Spegne definitivamente un nodo drenato e rilascia la sua quota."""
 
-        # Recupera il ring e l'operazione di drain pendente; ignora notifiche duplicate o sconosciute.
-        ring_act = self._rings.get(ring_id)
+        # Recupera il ring e rimuove l'operazione di drain pendente; ignora notifiche duplicate o sconosciute.
+        ring_act = self._rings.get(op.ring_id)
         if ring_act is None:
             return None
 
-        op = ring_act.pop_draining(op_id)
-        if op is None:
+        pending = ring_act.pop_draining(op.op_id)
+        if pending is None:
             return None
 
         # Spegne definitivamente il nodo (ormai idle) rilasciandone risorse e container residui.
-        if op.node.is_idle:
-            op.node.shutdown()
+        if pending.node.is_idle:
+            pending.node.shutdown()
 
         # Aggiorna contatori e versione dello stato infrastrutturale (quota rilasciata).
         ring_act.scale_in_completed += 1
         self._state_version += 1
 
-        return op.node
+        return pending.node
 
     #####################
     ### Serialization ###
