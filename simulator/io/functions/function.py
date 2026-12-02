@@ -27,8 +27,35 @@ from dataclasses import dataclass
 
 from simulator.model.execution.function import Function, FunctionProfile
 from simulator.model.execution.runtime import Runtime
-from simulator.utils.validation import nonempty_string, positive_integer, positive_number
+from simulator.random import ArrivalDistribution, ArrivalPhase, ServiceDistribution
+from simulator.utils.validation import (
+    enum_value,
+    nonempty_string,
+    nonnegative_number,
+    positive_integer,
+    positive_number,
+    string,
+    string_sequence,
+    validate_mapping,
+)
 
+# Campi obbligatori e opzionali di ciascuna voce [[functions]].
+_REQUIRED_FIELDS = (
+    'name', 'runtime', 'memory_mb', 'cpu_demand',
+    'arrival_rate', 'service_rate', 'first_arrival_time',
+)
+_OPTIONAL_FIELDS = (
+    'custom_image', 'max_concurrency', 'supported_archs', 'tag_pattern',
+    'tar_function_code', 'arrival_distribution', 'arrival_scv', 'arrival_phases',
+    'arrival_trace_path', 'service_distribution', 'service_scv', 'code_load_time',
+    'slo_target_s',
+)
+_PHASE_REQUIRED_FIELDS = ('start_s', 'rate')
+
+
+##############################
+### Function configuration ###
+##############################
 
 @dataclass(frozen=True)
 class _FunctionConfig:
@@ -44,75 +71,36 @@ class _FunctionConfig:
     tag_pattern: str
     tar_function_code: str
 
+    ### Parsing ###
+
     @classmethod
     def parse(
         cls, data: object, *, startup_times: Mapping[str, float] | None = None,
     ) -> '_FunctionConfig':
-        """Parse della configurazione di una funzione."""
-        required = {
-            'name', 'runtime', 'memory_mb', 'cpu_demand', 'arrival_rate', 'service_rate', 'first_arrival_time',
-        }
-        optional = {
-            'custom_image', 'max_concurrency', 'supported_archs', 'tag_pattern',
-            'tar_function_code', 'arrival_distribution', 'arrival_scv', 'arrival_phases',
-            'arrival_trace_path', 'service_distribution', 'service_scv', 'code_load_time',
-            'slo_target_s',
-        }
-        if not isinstance(data, Mapping):
-            raise ValueError('La definizione della funzione deve essere una tabella')
-        if missing := required - data.keys():
-            raise ValueError(f'Campi obbligatori mancanti: {sorted(missing)}')
-        if unknown := data.keys() - required - optional:
-            raise ValueError(f'Campi sconosciuti: {sorted(map(str, unknown))}')
+        """Parse e validazione della configurazione di una funzione."""
+        # Verifica la struttura della tabella e la presenza dei campi richiesti.
+        table = validate_mapping(data, 'function', required=_REQUIRED_FIELDS, optional=_OPTIONAL_FIELDS)
 
-        runtime_name = nonempty_string(data['runtime'], 'runtime')
-        custom_image = nonempty_string(data['custom_image'], 'custom_image') if 'custom_image' in data else None
-        runtime = Runtime.get_runtime(runtime_name, custom_image=custom_image, startup_times=startup_times)
+        # Risolve il runtime (builtin o custom) applicando eventuali startup_times dello scenario.
+        runtime = cls._parse_runtime(table, startup_times=startup_times)
 
-        supported_archs = None
-        if 'supported_archs' in data:
-            archs = data['supported_archs']
-            if not isinstance(archs, list) or not archs:
-                raise ValueError('supported_archs deve essere una lista non vuota')
-            supported_archs = tuple(nonempty_string(arch, 'supported_archs') for arch in archs)
-
-        metadata = {}
-        for key in ('tag_pattern', 'tar_function_code'):
-            if key in data:
-                if not isinstance(data[key], str):
-                    raise ValueError(f'{key} deve essere una stringa')
-                metadata[key] = data[key]
-
-        name = nonempty_string(data['name'], 'name')
-        memory_mb = positive_integer(data['memory_mb'], 'memory_mb')
-        cpu_demand = positive_number(data['cpu_demand'], 'cpu_demand')
-        max_concurrency = positive_integer(data.get('max_concurrency', 1), 'max_concurrency')
-
-        arrival_phases = None
-        if 'arrival_phases' in data:
-            raw_phases = data['arrival_phases']
-            if not isinstance(raw_phases, list) or not raw_phases:
-                raise ValueError('arrival_phases deve essere una lista non vuota di tabelle {start_s, rate}')
-            parsed_phases: list[tuple[float, float]] = []
-            for entry in raw_phases:
-                if not isinstance(entry, Mapping) or set(entry.keys()) != {'start_s', 'rate'}:
-                    raise ValueError('Ogni fase in arrival_phases richiede esattamente start_s e rate')
-                parsed_phases.append((float(entry['start_s']), float(entry['rate'])))
-            arrival_phases = tuple(parsed_phases)
-
-        profile = FunctionProfile(
-            arrival_rate=data['arrival_rate'],
-            service_rate=data['service_rate'],
-            first_arrival_time=data['first_arrival_time'],
-            arrival_distribution=data.get('arrival_distribution', 'poisson'),
-            arrival_scv=data.get('arrival_scv'),
-            arrival_phases=arrival_phases,
-            arrival_trace_path=data.get('arrival_trace_path'),
-            service_distribution=data.get('service_distribution', 'gamma'),
-            service_scv=data.get('service_scv'),
-            code_load_time=data.get('code_load_time', 0),
-            slo_target_s=data.get('slo_target_s'),
+        # Valida i requisiti hardware e di concorrenza della funzione.
+        name = nonempty_string(table['name'], 'name')
+        memory_mb = positive_integer(table['memory_mb'], 'memory_mb')
+        cpu_demand = positive_number(table['cpu_demand'], 'cpu_demand')
+        max_concurrency = positive_integer(table.get('max_concurrency', 1), 'max_concurrency')
+        supported_archs = (
+            string_sequence(table['supported_archs'], 'supported_archs')
+            if 'supported_archs' in table
+            else None
         )
+
+        # Valida i metadati testuali opzionali (anche vuoti).
+        tag_pattern = string(table.get('tag_pattern', ''), 'tag_pattern')
+        tar_function_code = string(table.get('tar_function_code', ''), 'tar_function_code')
+
+        # Costruisce il profilo stocastico degli arrivi e dei tempi di servizio.
+        profile = cls._parse_profile(table)
 
         return cls(
             name=name,
@@ -122,12 +110,71 @@ class _FunctionConfig:
             max_concurrency=max_concurrency,
             supported_archs=supported_archs,
             profile=profile,
-            tag_pattern=metadata.get('tag_pattern', ''),
-            tar_function_code=metadata.get('tar_function_code', ''),
+            tag_pattern=tag_pattern,
+            tar_function_code=tar_function_code,
         )
 
+    ### Validation helpers ###
+
+    @staticmethod
+    def _parse_runtime(
+        data: Mapping[str, object], *, startup_times: Mapping[str, float] | None,
+    ) -> Runtime:
+        """Valida il nome del runtime e l'eventuale immagine custom."""
+        runtime_name = nonempty_string(data['runtime'], 'runtime')
+        custom_image = nonempty_string(data['custom_image'], 'custom_image') if 'custom_image' in data else None
+        return Runtime.get_runtime(runtime_name, custom_image=custom_image, startup_times=startup_times)
+
+    @classmethod
+    def _parse_profile(cls, data: Mapping[str, object]) -> FunctionProfile:
+        """Estrae i parametri del profilo di arrivo, servizio e SLO della funzione."""
+        arrival_phases = (
+            cls._parse_arrival_phases(data['arrival_phases'])
+            if 'arrival_phases' in data
+            else None
+        )
+
+        return FunctionProfile(
+            arrival_rate=data['arrival_rate'],
+            service_rate=data['service_rate'],
+            first_arrival_time=data['first_arrival_time'],
+            arrival_distribution=enum_value(
+                data.get('arrival_distribution', ArrivalDistribution.POISSON),
+                ArrivalDistribution,
+                'arrival_distribution',
+            ),
+            arrival_scv=data.get('arrival_scv'),
+            arrival_phases=arrival_phases,
+            arrival_trace_path=data.get('arrival_trace_path'),
+            service_distribution=enum_value(
+                data.get('service_distribution', ServiceDistribution.GAMMA),
+                ServiceDistribution,
+                'service_distribution',
+            ),
+            service_scv=data.get('service_scv'),
+            code_load_time=data.get('code_load_time', 0),
+            slo_target_s=data.get('slo_target_s'),
+        )
+
+    @staticmethod
+    def _parse_arrival_phases(raw_phases: object) -> tuple[ArrivalPhase, ...]:
+        """Valida la lista non vuota di fasi temporali {start_s, rate}."""
+        if not isinstance(raw_phases, list) or not raw_phases:
+            raise ValueError('arrival_phases deve essere una lista non vuota di tabelle {start_s, rate}')
+
+        parsed_phases: list[ArrivalPhase] = []
+        for idx, entry in enumerate(raw_phases):
+            phase = validate_mapping(entry, f'arrival_phases[{idx}]', required=_PHASE_REQUIRED_FIELDS)
+            start_s = nonnegative_number(phase['start_s'], f'arrival_phases[{idx}].start_s')
+            rate = positive_number(phase['rate'], f'arrival_phases[{idx}].rate')
+            parsed_phases.append(ArrivalPhase(start_s=start_s, rate=rate))
+
+        return tuple(parsed_phases)
+
+    ### Model builder ###
+
     def build_function(self) -> Function:
-        """Costruisce il modello con le relative regole di ammissione."""
+        """Costruisce il modello della funzione con le relative regole di ammissione."""
         return Function(
             name=self.name,
             runtime=self.runtime,

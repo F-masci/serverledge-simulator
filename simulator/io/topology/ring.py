@@ -17,14 +17,27 @@ Esempio TOML nello scenario:
     max_nodes = 4
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
-from simulator.utils.validation import nonempty_string, positive_integer, positive_number
+from simulator.utils.validation import (
+    nonempty_string,
+    optional_value,
+    positive_integer,
+    positive_number,
+    validate_mapping,
+)
 
-from .node import _NodeConfig
 from ..scaler import RingScalingConfig
+from .node import _NodeConfig
 
+# Campi obbligatori e opzionali della definizione di un ring.
+_REQUIRED_FIELDS = ('id', 'arch', 'memory_mb', 'cpus', 'nodes')
+_OPTIONAL_FIELDS = ('replicas', 'machine_tag', 'scaling')
+
+
+##########################
+### Ring configuration ###
+##########################
 
 @dataclass(frozen=True)
 class _RingConfig:
@@ -39,29 +52,39 @@ class _RingConfig:
     nodes: tuple[_NodeConfig, ...]
     scaling: RingScalingConfig | None = None
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, data: object) -> '_RingConfig':
-        """Parse della configurazione di un ring."""
-        required = {'id', 'arch', 'memory_mb', 'cpus', 'nodes'}
-        optional = {'replicas', 'machine_tag', 'scaling'}
-        if not isinstance(data, Mapping) or required - data.keys() or data.keys() - required - optional:
-            raise ValueError(
-                'Ogni ring richiede id, arch, memory_mb, cpus e nodes; machine_tag, replicas e scaling sono opzionali'
-            )
+        """Parse e validazione della configurazione di un ring."""
+        # Verifica la struttura della tabella e le chiavi ammesse.
+        table = validate_mapping(data, 'ring', required=_REQUIRED_FIELDS, optional=_OPTIONAL_FIELDS)
 
-        ring_id = nonempty_string(data['id'], 'ring.id')
-        arch = nonempty_string(data['arch'], 'ring.arch')
-        ring_tag = nonempty_string(data['machine_tag'], 'ring.machine_tag') if 'machine_tag' in data else arch
-        memory_mb = positive_integer(data['memory_mb'], 'ring.memory_mb')
-        cpus = positive_number(data['cpus'], 'ring.cpus')
-        replicas = positive_integer(data['replicas'], 'ring.replicas') if 'replicas' in data else None
-        scaling = (
-            RingScalingConfig.parse(data['scaling'], prefix=f'ring.{ring_id}.scaling')
-            if 'scaling' in data and data['scaling'] is not None
-            else None
+        # Estrae identità, architettura, tag e capacità condivise del ring.
+        ring_id = nonempty_string(table['id'], 'ring.id')
+        arch = nonempty_string(table['arch'], 'ring.arch')
+        ring_tag = nonempty_string(table['machine_tag'], 'ring.machine_tag') if 'machine_tag' in table else arch
+        memory_mb = positive_integer(table['memory_mb'], 'ring.memory_mb')
+        cpus = positive_number(table['cpus'], 'ring.cpus')
+        replicas = positive_integer(table['replicas'], 'ring.replicas') if 'replicas' in table else None
+
+        # Valida gli eventuali parametri di autoscaling del ring.
+        scaling = optional_value(
+            table.get('scaling'),
+            lambda raw, prefix: RingScalingConfig.parse(raw, prefix=prefix),
+            f'ring.{ring_id}.scaling',
         )
 
-        definitions = data['nodes']
+        # Valida i nodi del ring verificandone unicità e compatibilità del machine_tag.
+        nodes = cls._parse_nodes(table['nodes'], ring_id, ring_tag)
+
+        return cls(ring_id, arch, ring_tag, memory_mb, cpus, replicas, nodes, scaling)
+
+    ### Validation helpers ###
+
+    @staticmethod
+    def _parse_nodes(definitions: object, ring_id: str, ring_tag: str) -> tuple[_NodeConfig, ...]:
+        """Valida la lista dei nodi del ring verificando unicità dei nomi e coerenza del machine_tag."""
         if not isinstance(definitions, list):
             raise ValueError(f'I nodi del ring {ring_id} devono essere una lista')
 
@@ -72,8 +95,9 @@ class _RingConfig:
                 raise ValueError(f'Nodo già definito nel ring {ring_id}: {node.name}')
             if node.machine_tag is not None and node.machine_tag != ring_tag:
                 raise ValueError(
-                    f"machine_tag del nodo {node.name} ({node.machine_tag}) incompatibile con il ring {ring_id} ({ring_tag})"
+                    f'machine_tag del nodo {node.name} ({node.machine_tag}) '
+                    f'incompatibile con il ring {ring_id} ({ring_tag})'
                 )
             nodes[node.name] = node
 
-        return cls(ring_id, arch, ring_tag, memory_mb, cpus, replicas, tuple(nodes.values()), scaling)
+        return tuple(nodes.values())

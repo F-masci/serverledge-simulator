@@ -11,12 +11,25 @@ Esempio TOML nello scenario (tutti i parametri sono opzionali):
     capacity = 0                     # opzionale (default: 0, coda disabilitata)
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from simulator.model.scheduling.offloading import SchedulingPolicy
-from simulator.utils.validation import nonempty_string, nonnegative_integer, nonnegative_number
+from simulator.utils.validation import (
+    boolean,
+    enum_value,
+    nonnegative_integer,
+    nonnegative_number,
+    validate_mapping,
+)
 
+# Campi opzionali ammessi nella sezione [scheduler] e nella sottosezione [scheduler.queue].
+_OPTIONAL_FIELDS = ('queue', 'policy', 'fallback_local', 'offloading_cache_validity_s')
+_QUEUE_OPTIONAL_FIELDS = ('capacity',)
+
+
+###############################
+### Scheduler configuration ###
+###############################
 
 @dataclass(frozen=True)
 class _SchedulerConfig:
@@ -27,30 +40,33 @@ class _SchedulerConfig:
     fallback_local: bool
     offloading_cache_validity_s: float = 60.0
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, scheduler: object) -> '_SchedulerConfig':
-        """Parse della configurazione dello scheduler."""
-        if scheduler is None:
-            scheduler = {}
+        """Parse e validazione della configurazione dello scheduler."""
+        # Normalizza la sezione assente in tabella vuota per applicare i default.
+        raw = {} if scheduler is None else validate_mapping(scheduler, 'scheduler', optional=_OPTIONAL_FIELDS)
 
-        allowed = {'queue', 'policy', 'fallback_local', 'offloading_cache_validity_s'}
-        if not isinstance(scheduler, Mapping) or scheduler.keys() - allowed:
-            raise ValueError(f'Campi scheduler ammessi: {", ".join(sorted(allowed))}')
-        queue = scheduler.get('queue', {})
-
-        if not isinstance(queue, Mapping) or queue.keys() - {'capacity'}:
-            raise ValueError('scheduler.queue accetta solo capacity')
-        capacity = nonnegative_integer(queue.get('capacity', 0), 'scheduler.queue.capacity')
+        # Estrae la capacità della coda e i parametri della politica di scheduling.
+        capacity = cls._parse_queue_capacity(raw.get('queue', {}))
+        policy = enum_value(raw.get('policy', SchedulingPolicy.DEFAULT), SchedulingPolicy, 'scheduler.policy')
+        fallback = boolean(raw.get('fallback_local', False), 'scheduler.fallback_local')
         cache_validity = nonnegative_number(
-            scheduler.get('offloading_cache_validity_s', 60.0), 'scheduler.offloading_cache_validity_s',
+            raw.get('offloading_cache_validity_s', 60.0), 'scheduler.offloading_cache_validity_s',
         )
-        fallback = scheduler.get('fallback_local', False)
-        if not isinstance(fallback, bool):
-            raise ValueError('scheduler.fallback_local deve essere un booleano')
 
         return cls(
             queue_capacity=capacity,
-            policy=SchedulingPolicy(nonempty_string(scheduler.get('policy', 'default'), 'scheduler.policy')),
+            policy=policy,
             fallback_local=fallback,
             offloading_cache_validity_s=cache_validity,
         )
+
+    ### Validation helpers ###
+
+    @staticmethod
+    def _parse_queue_capacity(queue: object) -> int:
+        """Valida la sottosezione [scheduler.queue] e restituisce la capacità della coda."""
+        table = validate_mapping(queue, 'scheduler.queue', optional=_QUEUE_OPTIONAL_FIELDS)
+        return nonnegative_integer(table.get('capacity', 0), 'scheduler.queue.capacity')

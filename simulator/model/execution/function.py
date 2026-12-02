@@ -4,13 +4,14 @@ import json
 from dataclasses import dataclass, field
 
 from simulator.random.distributions import (
-    ArrivalProcess, DeterministicArrivalProcess, DeterministicServiceTime,
-    GammaServiceTime, HyperexponentialArrivalProcess, PiecewiseArrivalProcess,
-    PoissonArrivalProcess, ServiceTime, TraceArrivalProcess,
+    ArrivalDistribution, ArrivalPhase, ArrivalProcess, DeterministicArrivalProcess,
+    DeterministicServiceTime, GammaServiceTime, HyperexponentialArrivalProcess,
+    PiecewiseArrivalProcess, PoissonArrivalProcess, ServiceDistribution, ServiceTime,
+    TraceArrivalProcess,
 )
 from simulator.random.streams import RandomStreams
 from simulator.utils.machine_tag import matches_machine_tag, validate_tag_pattern
-from simulator.utils.validation import integer, nonnegative_number, one_of, positive_integer, positive_number
+from simulator.utils.validation import enum_value, integer, nonnegative_number, positive_integer, positive_number
 
 from .runtime import CustomRuntime, Runtime
 
@@ -30,11 +31,11 @@ class FunctionProfile:
     arrival_rate: float
     service_rate: float
     first_arrival_time: float
-    arrival_distribution: str = 'poisson'
+    arrival_distribution: ArrivalDistribution = ArrivalDistribution.POISSON
     arrival_scv: float | None = None
-    arrival_phases: tuple[tuple[float, float], ...] | None = None
+    arrival_phases: tuple[ArrivalPhase, ...] | None = None
     arrival_trace_path: str | None = None
-    service_distribution: str = 'gamma'
+    service_distribution: ServiceDistribution = ServiceDistribution.GAMMA
     service_scv: float | None = None
     code_load_time: float = 0.0
     slo_target_s: float | None = None
@@ -47,17 +48,14 @@ class FunctionProfile:
         if self.slo_target_s is not None:
             positive_number(self.slo_target_s, 'function.slo_target_s')
 
-        one_of(
-            self.arrival_distribution,
-            ('poisson', 'hyperexponential', 'deterministic', 'trace'),
-            'arrival_distribution',
-        )
-        if self.arrival_distribution == 'trace' and not self.arrival_trace_path:
+        arrival_dist = enum_value(self.arrival_distribution, ArrivalDistribution, 'arrival_distribution')
+        object.__setattr__(self, 'arrival_distribution', arrival_dist)
+        if arrival_dist is ArrivalDistribution.TRACE and not self.arrival_trace_path:
             raise ValueError('arrival_trace_path è obbligatorio per arrival_distribution = "trace"')
-        if self.arrival_trace_path is not None and self.arrival_distribution != 'trace':
+        if self.arrival_trace_path is not None and arrival_dist is not ArrivalDistribution.TRACE:
             raise ValueError('arrival_trace_path è ammesso solo per arrival_distribution = "trace"')
         if self.arrival_scv is not None:
-            if self.arrival_distribution != 'hyperexponential':
+            if arrival_dist is not ArrivalDistribution.HYPEREXPONENTIAL:
                 raise ValueError('arrival_scv è ammesso solo per arrival_distribution = "hyperexponential"')
             if self.arrival_scv <= 1.0:
                 raise ValueError('function.arrival_scv deve essere > 1.0')
@@ -65,16 +63,17 @@ class FunctionProfile:
             if not self.arrival_phases:
                 raise ValueError('function.arrival_phases non può essere vuoto')
             prev_start = -1.0
-            for start_s, rate in self.arrival_phases:
-                s = nonnegative_number(start_s, 'function.arrival_phases.start_s')
-                positive_number(rate, 'function.arrival_phases.rate')
-                if s <= prev_start:
+            for phase in self.arrival_phases:
+                if not isinstance(phase, ArrivalPhase):
+                    raise ValueError('ogni elemento di function.arrival_phases deve essere un ArrivalPhase')
+                if phase.start_s <= prev_start:
                     raise ValueError('function.arrival_phases deve avere start_s strettamente crescenti')
-                prev_start = s
+                prev_start = phase.start_s
 
-        one_of(self.service_distribution, ('exponential', 'gamma', 'deterministic'), 'service_distribution')
+        service_dist = enum_value(self.service_distribution, ServiceDistribution, 'service_distribution')
+        object.__setattr__(self, 'service_distribution', service_dist)
         if self.service_scv is not None:
-            if self.service_distribution != 'gamma':
+            if service_dist is not ServiceDistribution.GAMMA:
                 raise ValueError('service_scv è ammesso solo per il servizio gamma')
             positive_number(self.service_scv, 'function.service_scv')
 
@@ -83,7 +82,7 @@ class FunctionProfile:
     ) -> FunctionSampler:
         """Costruisce i campionatori del profilo per la registrazione."""
         arrivals: ArrivalProcess
-        if self.arrival_distribution == 'trace':
+        if self.arrival_distribution is ArrivalDistribution.TRACE:
             assert self.arrival_trace_path is not None
             arrivals = TraceArrivalProcess(self.arrival_trace_path, function_name=name)
         elif self.arrival_phases is not None:
@@ -94,9 +93,9 @@ class FunctionProfile:
                 streams=streams,
                 stream_id=name,
             )
-        elif self.arrival_distribution == 'deterministic':
+        elif self.arrival_distribution is ArrivalDistribution.DETERMINISTIC:
             arrivals = DeterministicArrivalProcess(self.arrival_rate)
-        elif self.arrival_distribution == 'hyperexponential':
+        elif self.arrival_distribution is ArrivalDistribution.HYPEREXPONENTIAL:
             scv = 2.0 if self.arrival_scv is None else self.arrival_scv
             arrivals = HyperexponentialArrivalProcess(self.arrival_rate, scv, streams, stream_id=name)
         else:
@@ -104,7 +103,7 @@ class FunctionProfile:
 
         service: ServiceTime
         mean = 1 / self.service_rate
-        if self.service_distribution == 'deterministic':
+        if self.service_distribution is ServiceDistribution.DETERMINISTIC:
             service = DeterministicServiceTime(mean)
         else:
             scv = self.service_scv if self.service_scv is not None else 1.0

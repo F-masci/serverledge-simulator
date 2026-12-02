@@ -8,11 +8,17 @@ Esempio TOML nello scenario (tutti i parametri sono opzionali):
     can_offload = true      # opzionale (default: false)
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
-from simulator.utils.validation import nonempty_string
+from simulator.utils.validation import boolean, nonempty_string, validate_mapping
 
+# Campi opzionali ammessi nella sezione [invocation].
+_OPTIONAL_FIELDS = ('entry_node', 'entry_region', 'can_offload')
+
+
+################################
+### Invocation configuration ###
+################################
 
 @dataclass(frozen=True)
 class _InvocationConfig:
@@ -22,18 +28,20 @@ class _InvocationConfig:
     can_offload: bool = False
     entry_region: str | None = None
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, invocation: object) -> '_InvocationConfig':
-        """Parse della configurazione di ingresso delle invocazioni."""
+        """Parse e validazione della configurazione di ingresso delle invocazioni."""
         if invocation is None:
             return cls()
-        if not isinstance(invocation, Mapping) or invocation.keys() - {
-            'entry_node', 'entry_region', 'can_offload',
-        }:
-            raise ValueError('invocation accetta solo entry_node, entry_region e can_offload')
-        node = nonempty_string(invocation['entry_node'], 'invocation.entry_node') if 'entry_node' in invocation else None
-        region = nonempty_string(invocation['entry_region'], 'invocation.entry_region') if 'entry_region' in invocation else None
-        can_offload = invocation.get('can_offload', False)
-        if not isinstance(can_offload, bool):
-            raise ValueError('invocation.can_offload deve essere un booleano')
+
+        # Verifica la struttura della tabella e le chiavi ammesse.
+        data = validate_mapping(invocation, 'invocation', optional=_OPTIONAL_FIELDS)
+
+        # Estrae punto di ingresso (nodo/regione) e permesso di offloading.
+        node = nonempty_string(data['entry_node'], 'invocation.entry_node') if 'entry_node' in data else None
+        region = nonempty_string(data['entry_region'], 'invocation.entry_region') if 'entry_region' in data else None
+        can_offload = boolean(data.get('can_offload', False), 'invocation.can_offload')
+
         return cls(node, can_offload, region)

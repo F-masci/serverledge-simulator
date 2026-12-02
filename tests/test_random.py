@@ -11,7 +11,16 @@ import sys
 import unittest
 
 import numpy as np
-from simulator.random import GammaServiceTime, PoissonArrivalProcess, RandomStreams, StreamKind
+from simulator.random import (
+    ArrivalDistribution,
+    ArrivalPhase,
+    GammaServiceTime,
+    HyperexponentialArrivalProcess,
+    PiecewiseArrivalProcess,
+    PoissonArrivalProcess,
+    RandomStreams,
+    StreamKind,
+)
 
 
 class RandomStreamsTest(unittest.TestCase):
@@ -104,6 +113,60 @@ class DistributionsTest(unittest.TestCase):
         first = sample()
         second = sample()
         self.assertEqual(first, second)
+
+    def test_piecewise_deterministic_resets_at_phase_boundary(self):
+        """Verifica che `PiecewiseArrivalProcess` deterministico riparta esattamente al confine di fase."""
+        process = PiecewiseArrivalProcess(
+            (ArrivalPhase(start_s=0.0, rate=0.2), ArrivalPhase(start_s=2.0, rate=2.0)),
+            distribution=ArrivalDistribution.DETERMINISTIC,
+            scv=None,
+            streams=RandomStreams(1),
+            stream_id='f/piecewise',
+        )
+        self.assertEqual(process.rate, 0.2)
+        self.assertAlmostEqual(process.next_iat(0.0), 2.5)
+        self.assertAlmostEqual(process.next_iat(2.5), 0.5)
+
+    def test_piecewise_poisson_matches_stationary_process(self):
+        """Verifica che una singola fase Poisson coincida con `PoissonArrivalProcess` sullo stesso stream."""
+        piecewise = PiecewiseArrivalProcess(
+            (ArrivalPhase(start_s=0.0, rate=4.0),),
+            distribution=ArrivalDistribution.POISSON,
+            scv=None,
+            streams=RandomStreams(17),
+            stream_id='f/main',
+        )
+        stationary = PoissonArrivalProcess(4.0, RandomStreams(17), 'f/main')
+        self.assertEqual(
+            [piecewise.next_iat(0.0) for _ in range(20)],
+            [stationary.next_iat(0.0) for _ in range(20)],
+        )
+
+    def test_piecewise_hyperexponential_matches_stationary_process(self):
+        """Verifica che una singola fase H2 coincida con `HyperexponentialArrivalProcess` sullo stesso stream."""
+        piecewise = PiecewiseArrivalProcess(
+            (ArrivalPhase(start_s=0.0, rate=2.0),),
+            distribution=ArrivalDistribution.HYPEREXPONENTIAL,
+            scv=4.0,
+            streams=RandomStreams(23),
+            stream_id='f/h2',
+        )
+        stationary = HyperexponentialArrivalProcess(2.0, 4.0, RandomStreams(23), 'f/h2')
+        self.assertEqual(
+            [piecewise.next_iat(0.0) for _ in range(20)],
+            [stationary.next_iat(0.0) for _ in range(20)],
+        )
+
+    def test_piecewise_rejects_invalid_distribution(self):
+        """Verifica che `PiecewiseArrivalProcess` rifiuti distribuzioni non supportate."""
+        with self.assertRaises(ValueError):
+            PiecewiseArrivalProcess(
+                (ArrivalPhase(start_s=0.0, rate=1.0),),
+                distribution=ArrivalDistribution.TRACE,
+                scv=None,
+                streams=RandomStreams(1),
+                stream_id='f/invalid',
+            )
 
 
 if __name__ == '__main__':

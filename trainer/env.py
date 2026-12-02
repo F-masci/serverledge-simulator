@@ -13,6 +13,7 @@ from gymnasium import spaces
 from simulator.io.scaler import ScalerConfig, ScalerMode
 from simulator.io.scenario import Scenario
 from simulator.model.events import Event
+from simulator.random import ArrivalPhase
 from scaler.contracts import FEATURES_PER_RING, ScalingCommand
 
 if TYPE_CHECKING:
@@ -283,12 +284,12 @@ class ServerledgeScalingEnv(gym.Env):
             if prof.arrival_phases is not None:
                 # Sposta i confini di fase (eccetto start=0) di +-15 s e scala i tassi in [0.75, 1.30].
                 shift = float(rng.uniform(-15.0, 15.0))
-                new_phases: list[tuple[float, float]] = []
+                new_phases: list[ArrivalPhase] = []
                 prev_t = -1.0
-                for idx, (start_s, rate) in enumerate(prof.arrival_phases):
-                    t_s = 0.0 if (idx == 0 and start_s == 0.0) else max(prev_t + 5.0, start_s + shift)
-                    r_scaled = max(0.05, rate * float(rng.uniform(0.75, 1.30)))
-                    new_phases.append((round(t_s, 2), r_scaled))
+                for idx, phase in enumerate(prof.arrival_phases):
+                    t_s = 0.0 if (idx == 0 and phase.start_s == 0.0) else max(prev_t + 5.0, phase.start_s + shift)
+                    r_scaled = max(0.05, phase.rate * float(rng.uniform(0.75, 1.30)))
+                    new_phases.append(ArrivalPhase(start_s=round(t_s, 2), rate=r_scaled))
                     prev_t = t_s
                 new_prof = replace(prof, arrival_phases=tuple(new_phases))
             else:

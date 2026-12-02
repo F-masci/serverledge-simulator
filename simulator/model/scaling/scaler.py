@@ -222,17 +222,17 @@ class Scaler:
         ctx.engine.schedule_after(self._config.interval_s, ScalerStepEvent(ctx=ctx, region=self._region))
         return result
 
-    def on_node_provisioned(self, ring_id: str, op_id: str, now: float) -> None:
+    def complete_provisioning(self, ring_id: str, op_id: str, now: float) -> None:
         """Gestisce il completamento o fallimento del boot di un nodo."""
         self._accounting.advance_to(now)
         self._actuator.complete_provisioning(ring_id, op_id)
 
-    def on_node_drained(self, ring_id: str, op_id: str, now: float) -> None:
+    def complete_drain(self, ring_id: str, op_id: str, now: float) -> None:
         """Gestisce il rilascio definitivo di un nodo al termine del drain."""
         self._accounting.advance_to(now)
         node = self._actuator.complete_drain(ring_id, op_id)
         if node is not None:
-            self._accounting.on_node_drain_completed(node.key, now)
+            self._accounting.complete_drain(node.key, now)
 
     def finalize(self, now: float) -> None:
         """Chiude l'eventuale intervallo residuo al termine della replica."""

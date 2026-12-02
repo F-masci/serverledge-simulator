@@ -31,7 +31,12 @@ class ScalerDecision(Notification):
     d_cost_req_s: float | None
     energy_kwh: float | None
 
+    #####################
+    ### Serialization ###
+    #####################
+
     def __str__(self) -> str:
+        """Formatta la decisione dello scaler per il log testuale."""
         target = f' ring={self.ring_id}' if self.ring_id is not None else ''
         node = f' nodo={self.node_name}' if self.node_name is not None else ''
         rew = f' reward={self.reward:.4g}' if self.reward is not None else ''
@@ -42,6 +47,7 @@ class ScalerDecision(Notification):
         )
 
     def to_dict(self) -> dict:
+        """Serializza la notifica nel formato strutturato dell'observer."""
         return {
             'type': self.type.value,
             'run_id': self.run_id,

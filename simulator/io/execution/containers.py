@@ -14,8 +14,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from simulator.utils.validation import nonempty_string, nonnegative_number, positive_number
+from simulator.utils.validation import (
+    nonnegative_float_mapping,
+    nonnegative_number,
+    positive_number,
+    validate_mapping,
+)
 
+# Campi opzionali ammessi nella sezione [containers].
+_OPTIONAL_FIELDS = ('idle_timeout', 'cleanup_interval', 'startup_times')
+
+
+################################
+### Containers configuration ###
+################################
 
 @dataclass(frozen=True)
 class _ContainersConfig:
@@ -25,29 +37,27 @@ class _ContainersConfig:
     cleanup_interval: float
     startup_times: Mapping[str, float]
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, containers: object) -> '_ContainersConfig':
-        """Parse della configurazione dei container."""
-        if containers is None:
-            containers = {}
+        """Parse e validazione della configurazione dei container."""
+        # Normalizza la sezione assente in tabella vuota per applicare i default.
+        raw = {} if containers is None else validate_mapping(containers, 'containers', optional=_OPTIONAL_FIELDS)
 
-        if not isinstance(containers, Mapping) or containers.keys() - {'idle_timeout', 'cleanup_interval', 'startup_times'}:
-            raise ValueError('containers accetta solo idle_timeout, cleanup_interval e startup_times')
-        idle_timeout = nonnegative_number(containers.get('idle_timeout', 600.0), 'containers.idle_timeout')
-        cleanup_interval = positive_number(containers.get('cleanup_interval', 30.0), 'containers.cleanup_interval')
+        # Estrae i parametri temporali di gestione dei container idle.
+        idle_timeout = nonnegative_number(raw.get('idle_timeout', 600.0), 'containers.idle_timeout')
+        cleanup_interval = positive_number(raw.get('cleanup_interval', 30.0), 'containers.cleanup_interval')
 
-        startup_times = containers.get('startup_times', {})
-        if not isinstance(startup_times, Mapping):
-            raise ValueError('containers.startup_times deve associare immagini a durate')
-        image_times = {}
-        for image, duration in startup_times.items():
-            image = nonempty_string(image, 'containers.startup_times (immagine)')
-            duration = nonnegative_number(duration, f'containers.startup_times.{image}')
-            image_times[image] = duration
+        # Valida la mappa immutabile immagine Docker -> durata di startup.
+        startup_times = nonnegative_float_mapping(raw.get('startup_times', {}), 'containers.startup_times')
 
-        return cls(idle_timeout, cleanup_interval, MappingProxyType(image_times))
+        return cls(idle_timeout, cleanup_interval, startup_times)
+
+    ### Serialization ###
 
     def __getstate__(self) -> dict:
+        """Serializza lo stato convertendo la vista immutabile in dizionario picklabile."""
         return {
             'idle_timeout': self.idle_timeout,
             'cleanup_interval': self.cleanup_interval,
@@ -55,6 +65,7 @@ class _ContainersConfig:
         }
 
     def __setstate__(self, state: dict) -> None:
+        """Ripristina lo stato avvolgendo nuovamente startup_times in MappingProxyType."""
         object.__setattr__(self, 'idle_timeout', state['idle_timeout'])
         object.__setattr__(self, 'cleanup_interval', state['cleanup_interval'])
         object.__setattr__(self, 'startup_times', MappingProxyType(state['startup_times']))

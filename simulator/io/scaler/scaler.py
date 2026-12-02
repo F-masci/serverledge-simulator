@@ -13,25 +13,48 @@ Esempio TOML nello scenario (globale `[scaler]` o per regione `[regions.<nome>.s
     # [regions.edge.scaler.default_ring] (vedi simulator/io/scaler/ring.py)
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from scaler.config import DDQNConfig, PPOConfig, RewardConfig
-from simulator.utils.validation import positive_integer, positive_number
+from simulator.utils.validation import (
+    enum_value,
+    finite_number,
+    optional_value,
+    positive_integer,
+    positive_number,
+    string_sequence,
+    validate_mapping,
+)
 
 from .ring import RingScalingConfig
 
+# Campi opzionali ammessi nella sezione [scaler] o [regions.<nome>.scaler].
+_OPTIONAL_FIELDS = (
+    'mode', 'interval_s', 'history_length', 'max_scale_step',
+    'scale_out_threshold', 'scale_in_threshold', 'scale_in_stabilization_steps',
+    'rings', 'reward', 'ppo', 'ddqn', 'default_ring',
+)
+
+
+###################
+### Scaler mode ###
+###################
 
 class ScalerMode(StrEnum):
     """Algoritmi di autoscaling selezionabili per una regione."""
+
     NONE = 'None'            # Autoscaling disabilitato (topologia statica, nessuna metrica scaler).
     HOLD = 'Hold'            # Topologia statica (solo HOLD) con contabilizzazione di energia, D_t e reward.
     THRESHOLD = 'Threshold'  # Baseline deterministica a soglie di utilizzazione.
     PPO = 'PPO'              # Proximal Policy Optimization (Ray RLlib).
-    DDQN = 'DDQN'            # Double DQN (non ancora implementato).
+    DDQN = 'DDQN'            # Double DQN (Ray RLlib).
     RAINBOW = 'Rainbow'      # Rainbow DQN (non ancora implementato).
 
+
+############################
+### Scaler configuration ###
+############################
 
 @dataclass(frozen=True)
 class ScalerConfig:
@@ -51,69 +74,72 @@ class ScalerConfig:
     default_ring: RingScalingConfig = field(default_factory=RingScalingConfig)
 
     def __post_init__(self) -> None:
+        """Valida modalità, cadenza decisionale, soglie e lista dei ring controllati."""
         if not isinstance(self.mode, ScalerMode):
-            raise ValueError(f'scaler.mode deve essere uno tra {", ".join(ScalerMode)}')
+            choices = ', '.join(ScalerMode)
+            raise ValueError(f'scaler.mode deve essere uno tra {choices}')
+
         positive_number(self.interval_s, 'scaler.interval_s')
         positive_integer(self.history_length, 'scaler.history_length')
         positive_integer(self.max_scale_step, 'scaler.max_scale_step')
         positive_integer(self.scale_in_stabilization_steps, 'scaler.scale_in_stabilization_steps')
-        if self.rings is not None and (not self.rings or any(not isinstance(r, str) or not r.strip() for r in self.rings)):
-            raise ValueError('scaler.rings deve essere una lista non vuota di identificativi di ring')
+
+        if self.rings is not None:
+            string_sequence(self.rings, 'scaler.rings', allow_tuple=True)
+
+    ### Properties ###
 
     @property
     def is_enabled(self) -> bool:
         """Indica se lo scaler è attivo per la regione."""
         return self.mode is not ScalerMode.NONE
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, data: object, *, prefix: str = 'scaler') -> 'ScalerConfig':
-        """Parse della sezione scaler dello scenario o di una regione."""
+        """Parse e validazione della sezione scaler dello scenario o di una regione."""
         if data is None:
             return cls()
         if isinstance(data, cls):
             return data
-        if isinstance(data, str):
-            try:
-                mode = ScalerMode(data)
-            except ValueError as error:
-                modes = ', '.join(ScalerMode)
-                raise ValueError(f'{prefix} deve essere uno tra {modes}') from error
-            return cls(mode=mode)
 
-        allowed = {
-            'mode', 'interval_s', 'history_length', 'max_scale_step',
-            'scale_out_threshold', 'scale_in_threshold', 'scale_in_stabilization_steps',
-            'rings', 'reward', 'ppo', 'ddqn', 'default_ring',
-        }
-        if not isinstance(data, Mapping) or data.keys() - allowed:
-            raise ValueError(f'{prefix} ammette solo: {", ".join(sorted(allowed))}')
-        raw_mode = data.get('mode', ScalerMode.PPO.value)
-        try:
-            mode = ScalerMode(raw_mode)
-        except ValueError as error:
-            modes = ', '.join(ScalerMode)
-            raise ValueError(f'{prefix}.mode deve essere uno tra {modes}') from error
-        raw_rings = data.get('rings')
-        if raw_rings is None:
-            parsed_rings = None
-        elif isinstance(raw_rings, (list, tuple)):
-            parsed_rings = tuple(str(r) for r in raw_rings)
-        else:
-            raise ValueError(f'{prefix}.rings deve essere una lista di stringhe')
+        # Supporta la forma abbreviata `scaler = "PPO"` con soli default.
+        if isinstance(data, str):
+            return cls(mode=enum_value(data, ScalerMode, prefix))
+
+        # Verifica la struttura della tabella e le chiavi ammesse.
+        table = validate_mapping(data, prefix, optional=_OPTIONAL_FIELDS)
+
+        # Estrae modalità e sottoinsieme opzionale di ring controllati.
+        mode = enum_value(table.get('mode', ScalerMode.PPO), ScalerMode, f'{prefix}.mode')
+        parsed_rings = optional_value(table.get('rings'), cls._parse_rings, f'{prefix}.rings')
+
         return cls(
             mode=mode,
-            interval_s=positive_number(data.get('interval_s', 5.0), f'{prefix}.interval_s'),
-            history_length=positive_integer(data.get('history_length', 1), f'{prefix}.history_length'),
-            max_scale_step=positive_integer(data.get('max_scale_step', 1), f'{prefix}.max_scale_step'),
-            scale_out_threshold=float(data.get('scale_out_threshold', 0.75)),
-            scale_in_threshold=float(data.get('scale_in_threshold', 0.25)),
+            interval_s=positive_number(table.get('interval_s', 5.0), f'{prefix}.interval_s'),
+            history_length=positive_integer(table.get('history_length', 1), f'{prefix}.history_length'),
+            max_scale_step=positive_integer(table.get('max_scale_step', 1), f'{prefix}.max_scale_step'),
+            scale_out_threshold=finite_number(
+                table.get('scale_out_threshold', 0.75), f'{prefix}.scale_out_threshold',
+            ),
+            scale_in_threshold=finite_number(
+                table.get('scale_in_threshold', 0.25), f'{prefix}.scale_in_threshold',
+            ),
             scale_in_stabilization_steps=positive_integer(
-                data.get('scale_in_stabilization_steps', 3),
+                table.get('scale_in_stabilization_steps', 3),
                 f'{prefix}.scale_in_stabilization_steps',
             ),
             rings=parsed_rings,
-            reward=RewardConfig.parse(data.get('reward'), prefix=f'{prefix}.reward'),
-            ppo=PPOConfig.parse(data.get('ppo'), prefix=f'{prefix}.ppo'),
-            ddqn=DDQNConfig.parse(data.get('ddqn'), prefix=f'{prefix}.ddqn'),
-            default_ring=RingScalingConfig.parse(data.get('default_ring'), prefix=f'{prefix}.default_ring'),
+            reward=RewardConfig.parse(table.get('reward'), prefix=f'{prefix}.reward'),
+            ppo=PPOConfig.parse(table.get('ppo'), prefix=f'{prefix}.ppo'),
+            ddqn=DDQNConfig.parse(table.get('ddqn'), prefix=f'{prefix}.ddqn'),
+            default_ring=RingScalingConfig.parse(table.get('default_ring'), prefix=f'{prefix}.default_ring'),
         )
+
+    ### Validation helpers ###
+
+    @staticmethod
+    def _parse_rings(raw_rings: object, name: str) -> tuple[str, ...]:
+        """Valida la lista o tupla non vuota di identificativi di ring."""
+        return string_sequence(raw_rings, name, allow_tuple=True)

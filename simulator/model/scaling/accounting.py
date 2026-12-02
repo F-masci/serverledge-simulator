@@ -205,8 +205,8 @@ class RegionAccounting:
 
     ### Actuator Hooks ###
 
-    def on_node_drain_completed(self, node_key: str, now: float) -> None:
-        """Rimuove un nodo drenato dalla contabilità energetica dopo aver chiuso l'intervallo."""
+    def complete_drain(self, node_key: str, now: float) -> None:
+        """Completa il drain di un nodo e rimuove il suo stato di potenza dalla contabilità."""
         self.advance_to(now)
         self._node_power.pop(node_key, None)
 

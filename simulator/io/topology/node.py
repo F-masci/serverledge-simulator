@@ -11,12 +11,28 @@ Esempio TOML nello scenario (dentro un ring):
     remote_region = "cloud"               # opzionale (regione remota censita in regions)
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from simulator.model.scheduling.offloading import SchedulingPolicy
-from simulator.utils.validation import nonempty_string
+from simulator.utils.validation import (
+    boolean,
+    enum_value,
+    nonempty_string,
+    string_sequence,
+    validate_mapping,
+)
 
+# Campi obbligatori e opzionali della definizione di un nodo.
+_REQUIRED_FIELDS = ('name',)
+_OPTIONAL_FIELDS = ('machine_tag', 'policy', 'remote_region', 'fallback_local', 'nearest_neighbors')
+
+# Numero massimo di vicini edge configurabili su un singolo nodo.
+_MAX_NEIGHBORS = 2
+
+
+##########################
+### Node configuration ###
+##########################
 
 @dataclass(frozen=True)
 class _NodeConfig:
@@ -29,35 +45,30 @@ class _NodeConfig:
     nearest_neighbors: tuple[str, ...] | None
     remote_region: str | None
 
+    ### Parsing ###
+
     @classmethod
     def parse(cls, data: object) -> '_NodeConfig':
-        """Parse della configurazione di un nodo."""
-        required = {'name'}
-        optional = {'machine_tag', 'policy', 'remote_region', 'fallback_local', 'nearest_neighbors'}
-        if not isinstance(data, Mapping) or required - data.keys() or data.keys() - required - optional:
-            raise ValueError(f'Ogni nodo richiede name. Campi opzionali: {", ".join(sorted(optional))}')
-        name = nonempty_string(data['name'], 'node.name')
-        tag = nonempty_string(data['machine_tag'], 'node.machine_tag') if 'machine_tag' in data else None
+        """Parse e validazione della configurazione di un nodo."""
+        # Verifica la struttura della tabella e le chiavi ammesse.
+        table = validate_mapping(data, 'node', required=_REQUIRED_FIELDS, optional=_OPTIONAL_FIELDS)
 
-        policy = SchedulingPolicy(nonempty_string(data['policy'], 'node.policy')) if 'policy' in data else None
-        region = nonempty_string(data['remote_region'], 'node.remote_region') if 'remote_region' in data else None
-        fallback: bool | None = None
-        if 'fallback_local' in data:
-            if not isinstance(data['fallback_local'], bool):
-                raise ValueError('node.fallback_local deve essere un booleano')
-            fallback = data['fallback_local']
+        # Estrae identità e sovrascritture opzionali di tag, policy e offloading.
+        name = nonempty_string(table['name'], 'node.name')
+        tag = nonempty_string(table['machine_tag'], 'node.machine_tag') if 'machine_tag' in table else None
+        policy = enum_value(table['policy'], SchedulingPolicy, 'node.policy') if 'policy' in table else None
+        region = nonempty_string(table['remote_region'], 'node.remote_region') if 'remote_region' in table else None
+        fallback = boolean(table['fallback_local'], 'node.fallback_local') if 'fallback_local' in table else None
+        neighbors = cls._parse_neighbors(table['nearest_neighbors'], name) if 'nearest_neighbors' in table else None
 
-        neighbors = cls._parse_neighbors(data['nearest_neighbors'], name) if 'nearest_neighbors' in data else None
         return cls(name, tag, policy, fallback, neighbors, region)
+
+    ### Validation helpers ###
 
     @staticmethod
     def _parse_neighbors(raw_neighbors: object, node_name: str) -> tuple[str, ...]:
         """Valida l'elenco di al più due vicini edge distinti della stessa regione."""
-        if not isinstance(raw_neighbors, list):
-            raise ValueError('node.nearest_neighbors deve essere una lista di nomi')
-        neighbors = tuple(nonempty_string(item, 'node.nearest_neighbors') for item in raw_neighbors)
-        if len(neighbors) != len(set(neighbors)):
-            raise ValueError('node.nearest_neighbors contiene nomi duplicati')
-        if len(neighbors) > 2 or node_name in neighbors:
+        neighbors = string_sequence(raw_neighbors, 'node.nearest_neighbors', allow_empty=True, unique=True)
+        if len(neighbors) > _MAX_NEIGHBORS or node_name in neighbors:
             raise ValueError('node.nearest_neighbors ammette fino a due altri nodi della stessa regione')
         return neighbors
