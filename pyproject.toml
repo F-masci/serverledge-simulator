@@ -2,6 +2,14 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 
+[tool.coverage.run]
+branch = true
+source = ["simulator", "scaler", "trainer"]
+omit = ["examples/*", "tests/*"]
+
+[tool.coverage.report]
+omit = ["examples/*", "tests/*"]
+
 [tool.mutmut]
 source_paths = [
     "simulator/core/engine.py",
@@ -14,5 +22,6 @@ source_paths = [
     "simulator/utils/machine_tag.py",
     "simulator/utils/welford.py",
 ]
+do_not_mutate = ["examples/*"]
 pytest_add_cli_args_test_selection = ["tests", "--ignore=tests/test_scaler.py"]
-also_copy = ["simulator", "scaler", "trainer", "examples"]
+also_copy = ["simulator", "scaler", "trainer", "examples/scenarios"]
