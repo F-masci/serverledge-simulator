@@ -232,7 +232,7 @@ class Scaler:
         self._accounting.advance_to(now)
         node = self._actuator.complete_drain(op)
         if node is not None:
-            self._accounting.complete_drain(node.key, now)
+            self._accounting.complete_drain(node, now)
 
     def finalize(self, now: float) -> None:
         """Chiude l'eventuale intervallo residuo al termine della replica."""

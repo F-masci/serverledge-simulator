@@ -24,12 +24,12 @@ class ActuatorBindings:
 
     ### Provisioning Callbacks ###
 
-    on_provision_started: Callable[[Region, str, ProvisioningOp, float], None] | None = None
-    on_provision_completed: Callable[[Region, str, str], Node] | None = None
+    on_provision_started: Callable[[Region, ProvisioningOp, float], None] | None = None
+    on_provision_completed: Callable[[Region, ProvisioningOp], Node] | None = None
 
     ### Drain Callbacks ###
 
-    on_drain_ready: Callable[[Region, str, DrainingOp, float], None] | None = None
+    on_drain_ready: Callable[[Region, DrainingOp, float], None] | None = None
 
     ###############
     ### Binding ###

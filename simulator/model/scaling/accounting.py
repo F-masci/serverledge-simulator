@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from simulator.observer.notifications import (
@@ -14,7 +15,11 @@ from scaler.config import RewardConfig
 from scaler.contracts import FEATURES_PER_RING, RingObservation, ZoneObservation
 from scaler.core import ObservationEncoder, RewardCalculator
 
-from .actuator import RegionActuator
+from .actuator import RegionActuator, RingActuator
+
+if TYPE_CHECKING:
+    from simulator.model.execution.request import Request
+    from simulator.model.topology.node import Node
 
 _JOULES_PER_KWH = 3_600_000.0
 
@@ -23,10 +28,19 @@ _JOULES_PER_KWH = 3_600_000.0
 class _NodePowerState:
     """Stato di potenza istantanea (W) e costo di allocazione di un nodo nel tempo."""
 
-    ring_id: str
+    ring_actuator: RingActuator
     used_cpus: float
     total_cpus: float
     draining: bool = False
+
+
+@dataclass
+class _PendingRequest:
+    """Tracciamento in memoria di una richiesta pendente nella regione."""
+
+    enter_time_s: float
+    ring_id: str | None
+    slo_target_s: float | None
 
 
 @dataclass
@@ -78,23 +92,22 @@ class RegionAccounting:
         self._last_time_s = 0.0
         self._interval_start_s = 0.0
 
-        # Stato potenza nodi attivi e in drain (chiave = node.key) per i soli ring gestiti.
-        self._node_power: dict[str, _NodePowerState] = {}
+        # Stato potenza nodi attivi e in drain (chiave = oggetto Node) per i soli ring gestiti.
+        self._node_power: dict[Node, _NodePowerState] = {}
         infra = self._region.infrastructure
         assert infra is not None
         self._scoped_rings = len(actuator.rings) < len(infra.rings)
-        for ring_id in actuator.ring_order:
-            ring = infra.rings[ring_id]
-            for node in ring:
-                self._node_power[node.key] = _NodePowerState(
-                    ring_id=ring_id,
+        for ring_act in actuator.rings.values():
+            for node in ring_act.ring:
+                self._node_power[node] = _NodePowerState(
+                    ring_actuator=ring_act,
                     used_cpus=node.resources.used_cpus,
                     total_cpus=node.resources.total_cpus,
                     draining=False,
                 )
 
-        # Richieste pendenti nella regione: request_id -> (enter_time_s, ring_id | None, slo_target_s | None).
-        self._pending: dict[str, tuple[float, str | None, float | None]] = {}
+        # Richieste pendenti nella regione indicizzate direttamente per oggetto Request.
+        self._pending: dict[Request, _PendingRequest] = {}
         # Attivo appena viene osservata almeno una funzione con SLO configurato:
         # in quel caso le funzioni prive di SLO non vengono considerate nel costo QoS D_t.
         self._slo_mode = False
@@ -138,7 +151,7 @@ class RegionAccounting:
 
     def _instant_power_w(self, state: _NodePowerState) -> float:
         """Calcola la potenza istantanea (W) del nodo in base a fase e utilizzo CPU."""
-        cfg = self._actuator.rings[state.ring_id].config
+        cfg = state.ring_actuator.config
         base_w = cfg.effective_drain_power_w if state.draining else cfg.idle_power_w
         util = min(1.0, max(0.0, state.used_cpus / state.total_cpus)) if state.total_cpus > 0 else 0.0
         return base_w + max(0.0, cfg.max_power_w - base_w) * util
@@ -158,9 +171,9 @@ class RegionAccounting:
     def _advance_active_nodes(self, dt: float) -> None:
         """Integra energia e costo di allocazione dei nodi pronti e in drain."""
         for state in self._node_power.values():
-            ring_id = state.ring_id
+            ring_id = state.ring_actuator.ring_id
             self._interval_energy_j_by_ring[ring_id] += self._instant_power_w(state) * dt
-            alloc_rate = self._actuator.rings[ring_id].config.allocation_cost_per_s
+            alloc_rate = state.ring_actuator.config.allocation_cost_per_s
             if alloc_rate > 0.0:
                 self._interval_alloc_by_ring[ring_id] += alloc_rate * dt
 
@@ -186,29 +199,29 @@ class RegionAccounting:
         if not self._slo_mode:
             dt = t_end - t_start
             self._interval_wait_req_s_total += n_pending * dt
-            for _, ring_id, _ in self._pending.values():
-                if ring_id is not None and ring_id in self._interval_wait_req_s_by_ring:
-                    self._interval_wait_req_s_by_ring[ring_id] += dt
+            for pending in self._pending.values():
+                if pending.ring_id is not None and pending.ring_id in self._interval_wait_req_s_by_ring:
+                    self._interval_wait_req_s_by_ring[pending.ring_id] += dt
             return
 
         # Modalità SLO per funzione: integra solo l'eccesso oltre `slo_target_s`
-        # e ignora le funzioni che non hanno uno SLO configurato (`slo_s is None`).
-        for enter_t, ring_id, slo_s in self._pending.values():
-            if slo_s is None:
+        # e ignora le funzioni che non hanno uno SLO configurato (`slo_target_s is None`).
+        for pending in self._pending.values():
+            if pending.slo_target_s is None:
                 continue
-            eff_start = max(t_start, enter_t + slo_s)
+            eff_start = max(t_start, pending.enter_time_s + pending.slo_target_s)
             if t_end > eff_start:
                 excess = t_end - eff_start
                 self._interval_wait_req_s_total += excess
-                if ring_id is not None and ring_id in self._interval_wait_req_s_by_ring:
-                    self._interval_wait_req_s_by_ring[ring_id] += excess
+                if pending.ring_id is not None and pending.ring_id in self._interval_wait_req_s_by_ring:
+                    self._interval_wait_req_s_by_ring[pending.ring_id] += excess
 
     ### Actuator Hooks ###
 
-    def complete_drain(self, node_key: str, now: float) -> None:
+    def complete_drain(self, node: Node, now: float) -> None:
         """Completa il drain di un nodo e rimuove il suo stato di potenza dalla contabilità."""
         self.advance_to(now)
-        self._node_power.pop(node_key, None)
+        self._node_power.pop(node, None)
 
     ### Observer Notification Handling ###
 
@@ -236,94 +249,101 @@ class RegionAccounting:
                 self._on_request_rejected(notification, now)
 
     def _on_node_registered(self, notification: NodeRegistered, now: float) -> None:
-        if notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
-        if notification.ring.id not in self._actuator.rings:
+        ring_act = self._actuator.ring_actuator_for(notification.ring)
+        if ring_act is None:
             return
         self.advance_to(now)
-        self._node_power[notification.node.key] = _NodePowerState(
-            ring_id=notification.ring.id,
+        self._node_power[notification.node] = _NodePowerState(
+            ring_actuator=ring_act,
             used_cpus=notification.resources.used_cpus,
             total_cpus=notification.resources.total_cpus,
             draining=False,
         )
 
     def _on_node_removed(self, notification: NodeRemoved, now: float) -> None:
-        if notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
         self.advance_to(now)
-        state = self._node_power.get(notification.node.key)
+        state = self._node_power.get(notification.node)
         if state is not None:
             state.draining = True
             state.used_cpus = notification.resources.used_cpus
 
     def _on_container_state_changed(self, notification: ContainerStateChanged, now: float) -> None:
-        if notification.region is None or notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
         self.advance_to(now)
-        state = self._node_power.get(notification.node.key)
+        state = self._node_power.get(notification.node)
         if state is not None and notification.resources is not None:
             state.used_cpus = notification.resources.used_cpus
         self._actuator.check_node_drain(notification.node, now)
 
     def _on_request_arrived(self, notification: RequestArrived, now: float) -> None:
-        if notification.region is None or notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
         self.advance_to(now)
         slo_s = notification.request.function.slo_target_s
         if slo_s is not None:
             self._slo_mode = True
-        self._pending[notification.request.id] = (now, None, slo_s)
+        self._pending[notification.request] = _PendingRequest(enter_time_s=now, ring_id=None, slo_target_s=slo_s)
 
     def _on_request_delivered(self, notification: RequestDelivered, now: float) -> None:
-        if notification.region is None or notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
         self.advance_to(now)
         slo_s = notification.request.function.slo_target_s
         if slo_s is not None:
             self._slo_mode = True
-        self._pending.setdefault(notification.request.id, (now, None, slo_s))
+        self._pending.setdefault(
+            notification.request,
+            _PendingRequest(enter_time_s=now, ring_id=None, slo_target_s=slo_s),
+        )
 
     def _on_request_forwarded(self, notification: RequestForwarded, now: float) -> None:
-        if notification.source_region.name != self._region.name:
+        if notification.source_region is not self._region:
             return
         self.advance_to(now)
-        self._pending.pop(notification.request.id, None)
+        self._pending.pop(notification.request, None)
 
     def _on_request_assigned(self, notification: RequestQueued | RequestAccepted, now: float) -> None:
-        if notification.region is None or notification.region.name != self._region.name:
+        if notification.region is not self._region:
             return
         self.advance_to(now)
         ring_id = notification.ring.id if notification.ring is not None else None
         slo_s = notification.request.function.slo_target_s
         if slo_s is not None:
             self._slo_mode = True
-        enter_t, prev_ring, prev_slo = self._pending.get(notification.request.id, (now, None, slo_s))
-        self._pending[notification.request.id] = (enter_t, ring_id, prev_slo if prev_slo is not None else slo_s)
+        pending = self._pending.get(notification.request)
+        if pending is None:
+            self._pending[notification.request] = _PendingRequest(
+                enter_time_s=now, ring_id=ring_id, slo_target_s=slo_s,
+            )
+            prev_ring = None
+        else:
+            prev_ring = pending.ring_id
+            pending.ring_id = ring_id
+            if pending.slo_target_s is None:
+                pending.slo_target_s = slo_s
         if prev_ring is None and ring_id in self._interval_arrivals_by_ring:
             self._interval_arrivals_by_ring[ring_id] += 1
 
     def _on_request_completed(self, notification: RequestCompleted, now: float) -> None:
-        if notification.request.id in self._pending:
+        if notification.request in self._pending:
             self.advance_to(now)
-            self._pending.pop(notification.request.id, None)
-        if (
-            notification.node is not None
-            and notification.region is not None
-            and notification.region.name == self._region.name
-        ):
+            self._pending.pop(notification.request, None)
+        if notification.node is not None and notification.region is self._region:
             self._actuator.check_node_drain(notification.node, now)
 
     def _on_request_rejected(self, notification: RequestRejected, now: float) -> None:
-        if notification.request.id not in self._pending and (
-            notification.region is None or notification.region.name != self._region.name
-        ):
+        if notification.request not in self._pending and notification.region is not self._region:
             return
         self.advance_to(now)
-        entry = self._pending.pop(notification.request.id, None)
-        enter_t = entry[0] if entry is not None else now
-        fallback_ring = entry[1] if entry is not None else None
-        slo_s = entry[2] if entry is not None else notification.request.function.slo_target_s
+        entry = self._pending.pop(notification.request, None)
+        enter_t = entry.enter_time_s if entry is not None else now
+        fallback_ring = entry.ring_id if entry is not None else None
+        slo_s = entry.slo_target_s if entry is not None else notification.request.function.slo_target_s
         ring_id = notification.ring.id if notification.ring is not None else fallback_ring
         if self._slo_mode and slo_s is None:
             return
@@ -344,9 +364,9 @@ class RegionAccounting:
             r: joules / _JOULES_PER_KWH for r, joules in self._interval_energy_j_by_ring.items()
         }
         backlog_by_ring: dict[str, list[float]] = {r: [] for r in self._actuator.ring_order}
-        for enter_t, ring_id, _ in self._pending.values():
-            if ring_id is not None and ring_id in backlog_by_ring:
-                backlog_by_ring[ring_id].append(max(0.0, now - enter_t))
+        for pending in self._pending.values():
+            if pending.ring_id is not None and pending.ring_id in backlog_by_ring:
+                backlog_by_ring[pending.ring_id].append(max(0.0, now - pending.enter_time_s))
 
         rings: list[RingObservation] = []
         for ring_id in self._actuator.ring_order:

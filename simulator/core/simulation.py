@@ -389,7 +389,7 @@ class Simulation:
         return None
 
     def _schedule_node_provisioning(
-        self, region: Region, ring_id: str, op: 'ProvisioningOp', boot_time_s: float,
+        self, region: Region, op: 'ProvisioningOp', boot_time_s: float,
     ) -> None:
         """
         Pianifica il completamento del boot di un nodo avviato dall'attuatore.
@@ -406,7 +406,7 @@ class Simulation:
         else:
             self._ctx.engine.schedule_after(boot_time_s, event)
 
-    def _create_provisioned_node(self, region: Region, ring_id: str, node_name: str) -> Node:
+    def _create_provisioned_node(self, region: Region, op: 'ProvisioningOp') -> Node:
         """
         Crea e configura un nodo appena avviato nel ring secondo i parametri dello scenario.
 
@@ -415,6 +415,9 @@ class Simulation:
         scenario = self._ctx.scenario
         infra = region.infrastructure
         assert infra is not None
+
+        ring_id = op.ring_id
+        node_name = op.node_name
         
         # Crea un generatore di numeri casuali per il nodo.
         streams = RandomStreams(scenario.seed)
@@ -442,7 +445,7 @@ class Simulation:
         return node
 
     def _schedule_node_drain(
-        self, region: Region, ring_id: str, op: 'DrainingOp', shutdown_time_s: float,
+        self, region: Region, op: 'DrainingOp', shutdown_time_s: float,
     ) -> None:
         """
         Pianifica lo spegnimento definitivo di un nodo che ha completato il drain.

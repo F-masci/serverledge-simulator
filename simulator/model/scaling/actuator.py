@@ -26,11 +26,21 @@ class ProvisioningOp:
     """Operazione di provisioning/avvio di un nodo in corso su un ring."""
 
     op_id: str
-    ring_id: str
+    ring_actuator: RingActuator
     node_name: str
     started_at_s: float
     ready_at_s: float
     power_w: float
+
+    @property
+    def ring(self) -> ArchitectureRing:
+        """Anello di destinazione del nodo in acquisizione."""
+        return self.ring_actuator.ring
+
+    @property
+    def ring_id(self) -> str:
+        """Identificativo testuale dell'anello di destinazione."""
+        return self.ring_actuator.ring_id
 
 
 @dataclass
@@ -38,11 +48,21 @@ class DrainingOp:
     """Operazione di drain/spegnimento di un nodo rimosso dal routing di un ring."""
 
     op_id: str
-    ring_id: str
+    ring_actuator: RingActuator
     node: Node
     started_at_s: float
     drain_completed_at_s: float | None = None
     shutdown_scheduled: bool = False
+
+    @property
+    def ring(self) -> ArchitectureRing:
+        """Anello da cui il nodo è stato rimosso."""
+        return self.ring_actuator.ring
+
+    @property
+    def ring_id(self) -> str:
+        """Identificativo testuale dell'anello da cui il nodo è stato rimosso."""
+        return self.ring_actuator.ring_id
 
 
 class RingActuator:
@@ -77,7 +97,7 @@ class RingActuator:
         # Operazioni asincrone in corso che riservano quota e consumano energia.
         self._provisioning: dict[str, ProvisioningOp] = {}
         self._draining: dict[str, DrainingOp] = {}
-        self._draining_by_node: dict[str, str] = {}
+        self._draining_by_node: dict[Node, DrainingOp] = {}
         self._last_transition_s: float = -float('inf')
 
         # Contatori cumulativi delle transizioni sul ring.
@@ -223,7 +243,7 @@ class RingActuator:
         op_id = f'prov-{self.ring_id}-{next(self._op_seq)}'
         op = ProvisioningOp(
             op_id=op_id,
-            ring_id=self.ring_id,
+            ring_actuator=self,
             node_name=node_name,
             started_at_s=now,
             ready_at_s=now + self.config.boot_time_s,
@@ -238,13 +258,13 @@ class RingActuator:
 
         return op
 
-    def is_provisioning(self, op_id: str) -> bool:
+    def is_provisioning(self, op: ProvisioningOp) -> bool:
         """Indica se l'operazione di provisioning è ancora in corso."""
-        return op_id in self._provisioning
+        return op.op_id in self._provisioning
 
-    def pop_provisioning(self, op_id: str) -> ProvisioningOp | None:
+    def pop_provisioning(self, op: ProvisioningOp) -> ProvisioningOp | None:
         """Estrae l'operazione di provisioning completata o fallita."""
-        return self._provisioning.pop(op_id, None)
+        return self._provisioning.pop(op.op_id, None)
 
     ## Scale-In ##
 
@@ -263,12 +283,12 @@ class RingActuator:
         op_id = f'drain-{self.ring_id}-{next(self._op_seq)}'
         op = DrainingOp(
             op_id=op_id,
-            ring_id=self.ring_id,
+            ring_actuator=self,
             node=candidate,
             started_at_s=now,
         )
         self._draining[op_id] = op
-        self._draining_by_node[candidate.key] = op_id
+        self._draining_by_node[candidate] = op
 
         # Aggiorna il timestamp dell'ultima transizione e incrementa il contatore delle richieste di scale-in.
         self._last_transition_s = now
@@ -276,21 +296,20 @@ class RingActuator:
 
         return op
 
-    def is_draining(self, op_id: str) -> bool:
+    def is_draining(self, op: DrainingOp) -> bool:
         """Indica se l'operazione di drain è ancora in corso."""
-        return op_id in self._draining
+        return op.op_id in self._draining
 
-    def get_draining_for_node(self, node_key: str) -> DrainingOp | None:
+    def get_draining_for_node(self, node: Node) -> DrainingOp | None:
         """Restituisce l'operazione di drain attiva per il nodo, se presente."""
-        op_id = self._draining_by_node.get(node_key)
-        return None if op_id is None else self._draining.get(op_id)
+        return self._draining_by_node.get(node)
 
-    def pop_draining(self, op_id: str) -> DrainingOp | None:
+    def pop_draining(self, op: DrainingOp) -> DrainingOp | None:
         """Rimuove e restituisce un'operazione di drain conclusa."""
-        op = self._draining.pop(op_id, None)
-        if op is not None:
-            self._draining_by_node.pop(op.node.key, None)
-        return op
+        pending = self._draining.pop(op.op_id, None)
+        if pending is not None:
+            self._draining_by_node.pop(pending.node, None)
+        return pending
 
     #####################
     ### Serialization ###
@@ -372,15 +391,18 @@ class RegionActuator:
             )
             for ring_id in selected_ring_ids
         }
+        self._acts_by_ring: dict[ArchitectureRing, RingActuator] = {
+            ring_act.ring: ring_act for ring_act in self._rings.values()
+        }
 
         # Contatori regionali dei comandi.
         self.hold_actions = 0
         self.rejected_commands = 0
 
         ### Callback (bindate da Simulation tramite ActuatorBindings) ###
-        self.on_provision_started: Callable[[Region, str, ProvisioningOp, float], None] | None = None
-        self.on_provision_completed: Callable[[Region, str, str], Node] | None = None
-        self.on_drain_ready: Callable[[Region, str, DrainingOp, float], None] | None = None
+        self.on_provision_started: Callable[[Region, ProvisioningOp, float], None] | None = None
+        self.on_provision_completed: Callable[[Region, ProvisioningOp], Node] | None = None
+        self.on_drain_ready: Callable[[Region, DrainingOp, float], None] | None = None
 
     ### Infrastructure ###
 
@@ -395,6 +417,10 @@ class RegionActuator:
     @property
     def rings(self) -> Mapping[str, RingActuator]:
         return self._rings
+
+    def ring_actuator_for(self, ring: ArchitectureRing) -> RingActuator | None:
+        """Restituisce l'attuatore associato all'oggetto `ArchitectureRing`, se gestito."""
+        return self._acts_by_ring.get(ring)
 
     def _all_known_node_names(self) -> set[str]:
         """Raccoglie tutti i nomi di nodi attivi, in provisioning o in drain nella regione."""
@@ -470,7 +496,7 @@ class RegionActuator:
             self._state_version += 1
             # Delega alla simulazione lo scheduling (o il completamento immediato) del boot.
             if self.on_provision_started is not None:
-                self.on_provision_started(self._region, ring_act.ring_id, op, ring_act.config.boot_time_s)
+                self.on_provision_started(self._region, op, ring_act.config.boot_time_s)
 
         if not started_ops:
             self.rejected_commands += 1
@@ -483,7 +509,7 @@ class RegionActuator:
 
         # Se boot_time_s == 0 e tutte le callback hanno completato il boot in modo sincrono,
         # nessuna operazione resta tra quelle in corso.
-        completed_sync = all(not ring_act.is_provisioning(op.op_id) for op in started_ops)
+        completed_sync = all(not ring_act.is_provisioning(op) for op in started_ops)
         return ScalingResult(
             command=command,
             outcome=CommandOutcome.COMPLETED if completed_sync else CommandOutcome.IN_PROGRESS,
@@ -494,12 +520,12 @@ class RegionActuator:
     def complete_provisioning(self, op: ProvisioningOp) -> Node | None:
         """Completa (o fa fallire) un'operazione di provisioning al termine di boot_time_s."""
 
-        # Recupera il ring e rimuove l'operazione pendente; ignora notifiche duplicate o per ring sconosciuti.
-        ring_act = self._rings.get(op.ring_id)
-        if ring_act is None:
+        # Verifica che l'anello appartenga a questo attuatore e rimuove l'operazione pendente (idempotenza).
+        ring_act = op.ring_actuator
+        if self._acts_by_ring.get(ring_act.ring) is not ring_act:
             return None
 
-        pending = ring_act.pop_provisioning(op.op_id)
+        pending = ring_act.pop_provisioning(op)
         if pending is None:
             return None
 
@@ -513,7 +539,7 @@ class RegionActuator:
         # --- Percorso 2: boot completato, delega la creazione del nodo alla simulazione ---
         if self.on_provision_completed is None:
             raise RuntimeError(f'Callback on_provision_completed non configurata sull\'attuatore della regione {self._region.name}')
-        node = self.on_provision_completed(self._region, pending.ring_id, pending.node_name)
+        node = self.on_provision_completed(self._region, pending)
 
         # Aggiorna contatori e versione dello stato infrastrutturale.
         ring_act.scale_out_completed += 1
@@ -549,7 +575,7 @@ class RegionActuator:
                 completed_at_s=now,
             )
 
-        completed_sync = all(not ring_act.is_draining(op.op_id) for op in started_ops)
+        completed_sync = all(not ring_act.is_draining(op) for op in started_ops)
         return ScalingResult(
             command=command,
             outcome=CommandOutcome.COMPLETED if completed_sync else CommandOutcome.IN_PROGRESS,
@@ -572,18 +598,18 @@ class RegionActuator:
 
         # Delega alla simulazione lo scheduling (o l'esecuzione immediata) dello spegnimento definitivo.
         if self.on_drain_ready is not None:
-            self.on_drain_ready(self._region, ring_act.ring_id, op, ring_act.config.shutdown_time_s)
+            self.on_drain_ready(self._region, op, ring_act.config.shutdown_time_s)
 
     def check_node_drain(self, node: Node, now: float) -> None:
         """Verifica se un nodo in drain ha esaurito tutte le richieste in volo e in coda."""
 
         # Ignora nodi non associati a un ring gestito da questo attuatore.
-        ring_act = self._rings.get(node.ring.id)
+        ring_act = self._acts_by_ring.get(node.ring)
         if ring_act is None:
             return
 
         # Se il nodo ha un drain attivo ed è diventato idle, notifica la simulazione.
-        op = ring_act.get_draining_for_node(node.key)
+        op = ring_act.get_draining_for_node(node)
         if op is None:
             return
 
@@ -592,12 +618,12 @@ class RegionActuator:
     def complete_drain(self, op: DrainingOp) -> Node | None:
         """Spegne definitivamente un nodo drenato e rilascia la sua quota."""
 
-        # Recupera il ring e rimuove l'operazione di drain pendente; ignora notifiche duplicate o sconosciute.
-        ring_act = self._rings.get(op.ring_id)
-        if ring_act is None:
+        # Verifica che l'anello appartenga a questo attuatore e rimuove il drain pendente (idempotenza).
+        ring_act = op.ring_actuator
+        if self._acts_by_ring.get(ring_act.ring) is not ring_act:
             return None
 
-        pending = ring_act.pop_draining(op.op_id)
+        pending = ring_act.pop_draining(op)
         if pending is None:
             return None
 
