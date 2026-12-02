@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TextIO
 
 from simulator.utils.validation import enum_value, finite_number, nonnegative_number, one_of, positive_number
-
 from .streams import RandomStreams, StreamKind
 
 # Chiavi riconosciute per i timestamp nelle tracce esterne (CSV e JSONL).

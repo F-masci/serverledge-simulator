@@ -26,7 +26,6 @@ from simulator.observer.observer import Observer, observer as shared_observer
 from simulator.random.streams import RandomStreams, StreamKind
 from simulator.utils.report import format_metrics
 from simulator.utils.validation import nonnegative_integer
-
 from .engine import SimulationEngine
 
 if TYPE_CHECKING:

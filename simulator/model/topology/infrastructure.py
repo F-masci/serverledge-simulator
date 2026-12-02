@@ -8,7 +8,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from simulator.utils.validation import nonempty_string
-
 from .node import Node
 from .ring import ArchitectureRing
 from ..execution.request import Request

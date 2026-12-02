@@ -9,7 +9,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from simulator.random.streams import RandomStreams, StreamKind
-
 from .infrastructure import Infrastructure
 from .node import Node
 from ..execution.request import Request

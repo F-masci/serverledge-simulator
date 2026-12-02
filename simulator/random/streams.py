@@ -8,6 +8,7 @@ from hashlib import sha256
 
 import numpy as np
 from numpy.random import Generator, PCG64DXSM, SeedSequence
+
 from simulator.utils.validation import nonnegative_integer
 
 

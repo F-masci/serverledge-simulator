@@ -10,7 +10,6 @@ from typing import ClassVar, Never
 
 from simulator.random.streams import RandomStreams, StreamKind
 from simulator.utils.validation import positive_integer, positive_number
-
 from ..execution.function import Function
 from ..execution.request import Request, RequestStatus
 from ..topology.node import Node

@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 
 from simulator.random.streams import RandomStreams, StreamKind
 from simulator.utils.validation import integer, nonnegative_number, positive_integer, positive_number
-
 from ..execution.container import DockerContainer, ContainerState
 from ..execution.function import Function
 from ..execution.pool import ContainerPool

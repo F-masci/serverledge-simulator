@@ -6,12 +6,11 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar, Never, TYPE_CHECKING
 
+from scaler.contracts import ScalingCommand, ScalingPolicy, ScalingResult, ZoneObservation
+from scaler.core import ZoneController
 from simulator.io.scaler import RingScalingConfig, ScalerConfig, ScalerMode
 from simulator.model.events.scaler import ScalerStepEvent
 from simulator.random.streams import RandomStreams, StreamKind
-from scaler.contracts import ScalingCommand, ScalingPolicy, ScalingResult, ZoneObservation
-from scaler.core import ZoneController
-
 from .accounting import IntervalSnapshot, RegionAccounting
 from .actuator import DrainingOp, ProvisioningOp, RegionActuator
 

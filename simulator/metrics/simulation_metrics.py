@@ -8,7 +8,6 @@ from simulator.model.topology.infrastructure import Infrastructure
 from simulator.model.topology.region import Region
 from simulator.observer.notifications import Notification, NotificationType
 from simulator.utils.report import format_metrics
-
 from .base import MetricCollector, NodeKey, RingKey, safe_ratio
 from .containers import _ContainerMetricsCollector
 from .invocations import _InvocationMetricsCollector

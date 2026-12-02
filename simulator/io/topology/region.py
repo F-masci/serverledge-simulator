@@ -37,9 +37,8 @@ from simulator.utils.validation import (
     positive_number,
     validate_mapping,
 )
-
-from ..scaler import ScalerConfig
 from .infrastructure import _InfrastructureConfig
+from ..scaler import ScalerConfig
 
 # Campi opzionali ammessi nella sezione [regions.<nome>].
 _OPTIONAL_FIELDS = (

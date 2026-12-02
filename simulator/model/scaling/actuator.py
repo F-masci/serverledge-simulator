@@ -9,12 +9,13 @@ from itertools import count
 from typing import TYPE_CHECKING
 
 from numpy.random import Generator
-from simulator.io.scaler import RingScalingConfig
-from simulator.model.topology.node import Node
-from simulator.model.topology.ring import ArchitectureRing
+
 from scaler.contracts import (
     CommandOutcome, ScalingActionKind, ScalingCommand, ScalingResult,
 )
+from simulator.io.scaler import RingScalingConfig
+from simulator.model.topology.node import Node
+from simulator.model.topology.ring import ArchitectureRing
 
 if TYPE_CHECKING:
     from simulator.model.topology.infrastructure import Infrastructure

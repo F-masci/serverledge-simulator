@@ -7,7 +7,6 @@ from simulator.observer.notifications import (
     ContainerStateChanged, NodeRegistered, Notification, NotificationType,
 )
 from simulator.utils.welford import TimedWelford, Welford
-
 from .base import MetricCollector, NodeKey, RingKey, safe_ratio, timed_snapshot
 
 # Stati attivi monitorati tramite conteggio istantaneo e media temporale.

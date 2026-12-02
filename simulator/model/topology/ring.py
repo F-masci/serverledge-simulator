@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
 from simulator.utils.validation import nonempty_string, positive_integer, positive_number
-
 from .node import Node
 from ..execution.function import Function
 from ..execution.request import Request

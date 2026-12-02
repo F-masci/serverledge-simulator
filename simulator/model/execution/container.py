@@ -7,7 +7,6 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from simulator.utils.validation import finite_time
-
 from .function import Function
 
 if TYPE_CHECKING:

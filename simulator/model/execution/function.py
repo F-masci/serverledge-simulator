@@ -12,7 +12,6 @@ from simulator.random.distributions import (
 from simulator.random.streams import RandomStreams
 from simulator.utils.machine_tag import matches_machine_tag, validate_tag_pattern
 from simulator.utils.validation import enum_value, integer, nonnegative_number, positive_integer, positive_number
-
 from .runtime import CustomRuntime, Runtime
 
 

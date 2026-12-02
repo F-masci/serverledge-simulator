@@ -10,7 +10,6 @@ from simulator.observer.notifications import (
     RequestRejectionReturning,
 )
 from simulator.utils.welford import TimedWelford, Welford
-
 from .base import MetricCollector, NodeKey, RingKey, latency_percentiles, safe_ratio, timed_snapshot
 
 

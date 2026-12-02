@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, ClassVar
 
 from simulator.model.execution.container import ContainerState, DockerContainer
 from simulator.model.topology.node import Node
-
 from .notification import Notification, NotificationType
 
 if TYPE_CHECKING:

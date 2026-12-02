@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, ClassVar
 
 from simulator.model.execution.function import Function
 from simulator.model.execution.request import Request
-
 from .notification import Notification, NotificationType
 
 if TYPE_CHECKING:

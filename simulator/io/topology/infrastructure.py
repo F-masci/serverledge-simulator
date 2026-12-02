@@ -13,7 +13,6 @@ Esempio TOML nello scenario (singola regione o dentro una regione in [regions.<n
 from dataclasses import dataclass
 
 from simulator.utils.validation import validate_mapping
-
 from .ring import _RingConfig
 
 # Campi obbligatori della sezione [*.infrastructure].

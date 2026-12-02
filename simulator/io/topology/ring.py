@@ -26,9 +26,8 @@ from simulator.utils.validation import (
     positive_number,
     validate_mapping,
 )
-
-from ..scaler import RingScalingConfig
 from .node import _NodeConfig
+from ..scaler import RingScalingConfig
 
 # Campi obbligatori e opzionali della definizione di un ring.
 _REQUIRED_FIELDS = ('id', 'arch', 'memory_mb', 'cpus', 'nodes')

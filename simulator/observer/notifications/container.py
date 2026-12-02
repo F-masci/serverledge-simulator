@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, ClassVar
 from simulator.model.execution.container import ContainerState, DockerContainer
 from simulator.model.execution.function import Function
 from simulator.model.topology.node import Node
-
 from .node import ResourceSnapshot
 from .notification import Notification, NotificationType
 

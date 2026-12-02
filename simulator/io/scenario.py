@@ -23,7 +23,6 @@ from simulator.utils.validation import (
     positive_number,
     validate_mapping,
 )
-
 from .execution import _ContainersConfig, _InvocationConfig, _SchedulerConfig
 from .functions import _FunctionConfig
 from .scaler import ScalerConfig

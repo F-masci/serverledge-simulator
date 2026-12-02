@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..execution.request import Request
 from .event import Event
 from .request import CompletionEvent
+from ..execution.request import Request
 
 if TYPE_CHECKING:
     from ..execution.container import DockerContainer

@@ -26,7 +26,6 @@ from simulator.utils.validation import (
     string_sequence,
     validate_mapping,
 )
-
 from .ring import RingScalingConfig
 
 # Campi opzionali ammessi nella sezione [scaler] o [regions.<nome>.scaler].
