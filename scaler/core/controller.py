@@ -2,21 +2,25 @@
 
 import numpy as np
 
+from ..config import RewardConfig
+from ..contracts import (
+    ScalingBackend,
+    ScalingCommand,
+    ScalingPolicy,
+    ScalingResult,
+    ZoneObservation,
+)
 from .codec import ActionCodec
 from .encoder import ObservationEncoder
 from .reward import RewardBreakdown, RewardCalculator
-from ..config import RewardConfig
-from ..contracts import (
-    ScalingBackend, ScalingCommand, ScalingPolicy, ScalingResult, ZoneObservation,
-)
 
+
+#######################
+### Zone controller ###
+#######################
 
 class ZoneController:
     """Core decisionale dello Zone Controller."""
-
-    @property
-    def codec(self) -> ActionCodec:
-        return self._codec
 
     def __init__(
         self,
@@ -33,10 +37,12 @@ class ZoneController:
         # Inizializza l'ID della regione.
         self._region_id = region_id
 
-        # Inizializza la policy di scaling.
+        # Inizializza la policy di scaling e i componenti del ciclo decisionale.
         self._policy = policy
         self._codec = ActionCodec(ring_ids, max_scale_step=max_scale_step)
-        self._encoder = ObservationEncoder(ring_ids, reward_config, interval_s=interval_s, history_length=history_length)
+        self._encoder = ObservationEncoder(
+            ring_ids, reward_config, interval_s=interval_s, history_length=history_length,
+        )
         self._reward_calc = RewardCalculator(reward_config)
 
         # Inizializza il generatore di numeri casuali.
@@ -45,21 +51,34 @@ class ZoneController:
         # Inizializza l'ID della decisione.
         self._decision_id = 0
 
+    ### Properties ###
+
+    @property
+    def codec(self) -> ActionCodec:
+        """Codec dello spazio discreto delle azioni e delle relative maschere."""
+        return self._codec
+
     @property
     def encoder(self) -> ObservationEncoder:
+        """Encoder delle osservazioni di zona con finestra storica."""
         return self._encoder
 
     @property
     def reward_calculator(self) -> RewardCalculator:
+        """Calcolatore della reward a due termini."""
         return self._reward_calc
 
     @property
     def policy(self) -> ScalingPolicy:
+        """Policy decisionale attiva nello Zone Controller."""
         return self._policy
 
     @property
     def decisions_count(self) -> int:
+        """Numero progressivo di decisioni emesse dal controller."""
         return self._decision_id
+
+    ### Control loop ###
 
     def decide(
         self,
@@ -69,7 +88,6 @@ class ZoneController:
         deterministic: bool | None = None,
     ) -> tuple[ScalingCommand, RewardBreakdown]:
         """Calcola reward, codifica l'osservazione mascherata e genera il comando di scaling."""
-
         # Calcola il reward e il breakdown associato all'osservazione corrente.
         breakdown = self._reward_calc.compute(observation)
 

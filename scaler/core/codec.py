@@ -2,9 +2,12 @@
 
 import numpy as np
 
-from .. import RingObservation
-from ..contracts import ScalingActionKind, ZoneObservation
+from ..contracts import RingObservation, ScalingActionKind, ZoneObservation
 
+
+####################
+### Action codec ###
+####################
 
 class ActionCodec:
     """Traduce tra indice discreto 0..(2*R*K) e tripla (ScalingActionKind, ring_id, count).
@@ -23,6 +26,7 @@ class ActionCodec:
     def __init__(self, ring_ids: tuple[str, ...], *, max_scale_step: int = 1) -> None:
         if max_scale_step < 1:
             raise ValueError('max_scale_step deve essere >= 1')
+
         self._ring_ids = tuple(ring_ids)
         self._max_scale_step = int(max_scale_step)
 
@@ -38,17 +42,24 @@ class ActionCodec:
         # Mappa inversa (ScalingActionKind, ring_id | None, count) -> indice discreto.
         self._index = {triple: idx for idx, triple in enumerate(self._action_space)}
 
+    ### Properties ###
+
     @property
     def ring_ids(self) -> tuple[str, ...]:
+        """Elenco ordinato degli identificativi dei ring codificati."""
         return self._ring_ids
 
     @property
     def max_scale_step(self) -> int:
+        """Numero massimo di nodi scalabili in un singolo passo decisionale."""
         return self._max_scale_step
 
     @property
     def action_dim(self) -> int:
+        """Dimensione totale dello spazio discreto delle azioni."""
         return len(self._action_space)
+
+    ### Encoding and decoding ###
 
     def decode(self, action_index: int) -> tuple[ScalingActionKind, str | None]:
         """Decodifica un indice discreto in (ScalingActionKind, ring_id | None)."""
@@ -65,6 +76,8 @@ class ActionCodec:
             return 0
         return self._index[(kind, ring_id, int(count))]
 
+    ### Action masking ###
+
     def action_mask(self, observation: ZoneObservation) -> np.ndarray:
         """Costruisce la maschera booleana delle azioni ammissibili dall'osservazione di zona."""
         by_id: dict[str, RingObservation] = {ring.ring_id: ring for ring in observation.rings}
@@ -73,9 +86,7 @@ class ActionCodec:
         mask[0] = True  # HOLD resta sempre disponibile.
 
         for idx, (kind, ring_id, step) in enumerate(self._action_space[1:], start=1):
-            assert ring_id is not None
-
-            ring: RingObservation | None = by_id.get(ring_id)
+            ring = by_id.get(ring_id) if ring_id is not None else None
             if ring is None:
                 continue
 
