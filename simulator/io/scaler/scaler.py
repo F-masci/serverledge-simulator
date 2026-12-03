@@ -28,7 +28,8 @@ from simulator.utils.validation import (
 )
 from .ring import RingScalingConfig
 
-# Campi opzionali ammessi nella sezione [scaler] o [regions.<nome>.scaler].
+# Prefisso canonico e campi opzionali ammessi nella sezione [scaler] o [regions.<nome>.scaler].
+_PREFIX = 'scaler'
 _OPTIONAL_FIELDS = (
     'mode', 'interval_s', 'history_length', 'max_scale_step',
     'scale_out_threshold', 'scale_in_threshold', 'scale_in_stabilization_steps',
@@ -73,18 +74,26 @@ class ScalerConfig:
     default_ring: RingScalingConfig = field(default_factory=RingScalingConfig)
 
     def __post_init__(self) -> None:
-        """Valida modalità, cadenza decisionale, soglie e lista dei ring controllati."""
+        """Valida e normalizza modalità, cadenza decisionale, soglie e lista dei ring controllati."""
         if not isinstance(self.mode, ScalerMode):
             choices = ', '.join(ScalerMode)
-            raise ValueError(f'scaler.mode deve essere uno tra {choices}')
+            raise ValueError(f'{_PREFIX}.mode deve essere uno tra {choices}')
 
-        positive_number(self.interval_s, 'scaler.interval_s')
-        positive_integer(self.history_length, 'scaler.history_length')
-        positive_integer(self.max_scale_step, 'scaler.max_scale_step')
-        positive_integer(self.scale_in_stabilization_steps, 'scaler.scale_in_stabilization_steps')
-
-        if self.rings is not None:
-            string_sequence(self.rings, 'scaler.rings', allow_tuple=True)
+        object.__setattr__(self, 'interval_s', positive_number(self.interval_s, f'{_PREFIX}.interval_s'))
+        object.__setattr__(self, 'history_length', positive_integer(self.history_length, f'{_PREFIX}.history_length'))
+        object.__setattr__(self, 'max_scale_step', positive_integer(self.max_scale_step, f'{_PREFIX}.max_scale_step'))
+        object.__setattr__(
+            self, 'scale_out_threshold', finite_number(self.scale_out_threshold, f'{_PREFIX}.scale_out_threshold'),
+        )
+        object.__setattr__(
+            self, 'scale_in_threshold', finite_number(self.scale_in_threshold, f'{_PREFIX}.scale_in_threshold'),
+        )
+        object.__setattr__(
+            self,
+            'scale_in_stabilization_steps',
+            positive_integer(self.scale_in_stabilization_steps, f'{_PREFIX}.scale_in_stabilization_steps'),
+        )
+        object.__setattr__(self, 'rings', optional_value(self.rings, self._parse_rings, f'{_PREFIX}.rings'))
 
     ### Properties ###
 
@@ -96,7 +105,7 @@ class ScalerConfig:
     ### Parsing ###
 
     @classmethod
-    def parse(cls, data: object, *, prefix: str = 'scaler') -> 'ScalerConfig':
+    def parse(cls, data: object, *, prefix: str = _PREFIX) -> 'ScalerConfig':
         """Parse e validazione della sezione scaler dello scenario o di una regione."""
         if data is None:
             return cls()
@@ -110,31 +119,22 @@ class ScalerConfig:
         # Verifica la struttura della tabella e le chiavi ammesse.
         table = validate_mapping(data, prefix, optional=_OPTIONAL_FIELDS)
 
-        # Estrae modalità e sottoinsieme opzionale di ring controllati.
-        mode = enum_value(table.get('mode', ScalerMode.PPO), ScalerMode, f'{prefix}.mode')
-        parsed_rings = optional_value(table.get('rings'), cls._parse_rings, f'{prefix}.rings')
-
-        return cls(
-            mode=mode,
-            interval_s=positive_number(table.get('interval_s', 5.0), f'{prefix}.interval_s'),
-            history_length=positive_integer(table.get('history_length', 1), f'{prefix}.history_length'),
-            max_scale_step=positive_integer(table.get('max_scale_step', 1), f'{prefix}.max_scale_step'),
-            scale_out_threshold=finite_number(
-                table.get('scale_out_threshold', 0.75), f'{prefix}.scale_out_threshold',
-            ),
-            scale_in_threshold=finite_number(
-                table.get('scale_in_threshold', 0.25), f'{prefix}.scale_in_threshold',
-            ),
-            scale_in_stabilization_steps=positive_integer(
-                table.get('scale_in_stabilization_steps', 3),
-                f'{prefix}.scale_in_stabilization_steps',
-            ),
-            rings=parsed_rings,
-            reward=RewardConfig.parse(table.get('reward'), prefix=f'{prefix}.reward'),
-            ppo=PPOConfig.parse(table.get('ppo'), prefix=f'{prefix}.ppo'),
-            ddqn=DDQNConfig.parse(table.get('ddqn'), prefix=f'{prefix}.ddqn'),
-            default_ring=RingScalingConfig.parse(table.get('default_ring'), prefix=f'{prefix}.default_ring'),
+        # Risolve modalità e sotto-configurazioni; i campi scalari sono validati in __post_init__.
+        fields: dict[str, object] = dict(table)
+        fields['mode'] = enum_value(fields.get('mode', ScalerMode.PPO), ScalerMode, f'{prefix}.mode')
+        fields['reward'] = RewardConfig.parse(fields.get('reward'), prefix=f'{prefix}.reward')
+        fields['ppo'] = PPOConfig.parse(fields.get('ppo'), prefix=f'{prefix}.ppo')
+        fields['ddqn'] = DDQNConfig.parse(fields.get('ddqn'), prefix=f'{prefix}.ddqn')
+        fields['default_ring'] = RingScalingConfig.parse(
+            fields.get('default_ring'), prefix=f'{prefix}.default_ring',
         )
+
+        try:
+            return cls(**fields)  # type: ignore[arg-type]
+        except ValueError as error:
+            if prefix != _PREFIX:
+                raise ValueError(str(error).replace(_PREFIX, prefix, 1)) from error
+            raise
 
     ### Validation helpers ###
 

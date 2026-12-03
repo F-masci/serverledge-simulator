@@ -27,7 +27,8 @@ from simulator.utils.validation import (
     validate_mapping,
 )
 
-# Campi opzionali ammessi nella sezione [*.scaling].
+# Prefisso canonico e campi opzionali ammessi nella sezione [*.scaling].
+_PREFIX = 'ring.scaling'
 _OPTIONAL_FIELDS = (
     'min_nodes', 'max_nodes', 'boot_time_s', 'shutdown_time_s',
     'provision_failure_prob', 'idle_power_w', 'max_power_w',
@@ -56,7 +57,7 @@ class RingScalingConfig:
     cooldown_s: float = 0.0
 
     def __post_init__(self) -> None:
-        """Valida gli invarianti di capacità, transizione e potenza del ring."""
+        """Valida e normalizza gli invarianti di capacità, transizione e potenza del ring."""
         self._validate_capacity()
         self._validate_transitions()
         self._validate_power_and_costs()
@@ -76,56 +77,62 @@ class RingScalingConfig:
     ### Parsing ###
 
     @classmethod
-    def parse(cls, data: object, *, prefix: str = 'ring.scaling') -> 'RingScalingConfig':
+    def parse(cls, data: object, *, prefix: str = _PREFIX) -> 'RingScalingConfig':
         """Parse e validazione della configurazione di scaling di un singolo ring."""
         if data is None:
             return cls()
 
-        # Verifica la struttura della tabella e le chiavi ammesse.
+        # Verifica la struttura della tabella e le chiavi ammesse; la validazione dei valori avviene in __post_init__.
         table = validate_mapping(data, prefix, optional=_OPTIONAL_FIELDS)
-
-        return cls(
-            min_nodes=nonnegative_integer(table.get('min_nodes', 0), f'{prefix}.min_nodes'),
-            max_nodes=optional_value(table.get('max_nodes'), positive_integer, f'{prefix}.max_nodes'),
-            boot_time_s=nonnegative_number(table.get('boot_time_s', 5.0), f'{prefix}.boot_time_s'),
-            shutdown_time_s=nonnegative_number(table.get('shutdown_time_s', 0.0), f'{prefix}.shutdown_time_s'),
-            provision_failure_prob=probability(
-                table.get('provision_failure_prob', 0.0), f'{prefix}.provision_failure_prob',
-            ),
-            idle_power_w=nonnegative_number(table.get('idle_power_w', 50.0), f'{prefix}.idle_power_w'),
-            max_power_w=nonnegative_number(table.get('max_power_w', 150.0), f'{prefix}.max_power_w'),
-            boot_power_w=optional_value(table.get('boot_power_w'), nonnegative_number, f'{prefix}.boot_power_w'),
-            drain_power_w=optional_value(table.get('drain_power_w'), nonnegative_number, f'{prefix}.drain_power_w'),
-            allocation_cost_per_s=nonnegative_number(
-                table.get('allocation_cost_per_s', 0.0), f'{prefix}.allocation_cost_per_s',
-            ),
-            cooldown_s=nonnegative_number(table.get('cooldown_s', 0.0), f'{prefix}.cooldown_s'),
-        )
+        try:
+            return cls(**table)  # type: ignore[arg-type]
+        except ValueError as error:
+            if prefix != _PREFIX:
+                raise ValueError(str(error).replace(_PREFIX, prefix, 1)) from error
+            raise
 
     ### Validation helpers ###
 
     def _validate_capacity(self) -> None:
-        """Verifica coerenza tra min_nodes e max_nodes."""
-        nonnegative_integer(self.min_nodes, 'ring.scaling.min_nodes')
-        if self.max_nodes is not None:
-            positive_integer(self.max_nodes, 'ring.scaling.max_nodes')
-            if self.min_nodes > self.max_nodes:
-                raise ValueError('ring.scaling.min_nodes non può superare max_nodes')
+        """Verifica e normalizza la coerenza tra min_nodes e max_nodes."""
+        min_nodes = nonnegative_integer(self.min_nodes, f'{_PREFIX}.min_nodes')
+        max_nodes = optional_value(self.max_nodes, positive_integer, f'{_PREFIX}.max_nodes')
+        if max_nodes is not None and min_nodes > max_nodes:
+            raise ValueError(f'{_PREFIX}.min_nodes non può superare max_nodes')
+
+        object.__setattr__(self, 'min_nodes', min_nodes)
+        object.__setattr__(self, 'max_nodes', max_nodes)
 
     def _validate_transitions(self) -> None:
-        """Verifica tempi di boot, shutdown, cooldown e probabilità di fallimento."""
-        nonnegative_number(self.boot_time_s, 'ring.scaling.boot_time_s')
-        nonnegative_number(self.shutdown_time_s, 'ring.scaling.shutdown_time_s')
-        probability(self.provision_failure_prob, 'ring.scaling.provision_failure_prob')
-        nonnegative_number(self.cooldown_s, 'ring.scaling.cooldown_s')
+        """Verifica e normalizza tempi di boot, shutdown, cooldown e probabilità di fallimento."""
+        object.__setattr__(self, 'boot_time_s', nonnegative_number(self.boot_time_s, f'{_PREFIX}.boot_time_s'))
+        object.__setattr__(
+            self, 'shutdown_time_s', nonnegative_number(self.shutdown_time_s, f'{_PREFIX}.shutdown_time_s'),
+        )
+        object.__setattr__(
+            self,
+            'provision_failure_prob',
+            probability(self.provision_failure_prob, f'{_PREFIX}.provision_failure_prob'),
+        )
+        object.__setattr__(self, 'cooldown_s', nonnegative_number(self.cooldown_s, f'{_PREFIX}.cooldown_s'))
 
     def _validate_power_and_costs(self) -> None:
-        """Verifica il profilo di potenza (idle, max, boot, drain) e il costo di allocazione."""
-        idle_w = nonnegative_number(self.idle_power_w, 'ring.scaling.idle_power_w')
-        max_w = nonnegative_number(self.max_power_w, 'ring.scaling.max_power_w')
+        """Verifica e normalizza il profilo di potenza (idle, max, boot, drain) e il costo di allocazione."""
+        idle_w = nonnegative_number(self.idle_power_w, f'{_PREFIX}.idle_power_w')
+        max_w = nonnegative_number(self.max_power_w, f'{_PREFIX}.max_power_w')
         if max_w < idle_w:
-            raise ValueError('ring.scaling.max_power_w deve essere >= idle_power_w')
+            raise ValueError(f'{_PREFIX}.max_power_w deve essere >= idle_power_w')
 
-        optional_value(self.boot_power_w, nonnegative_number, 'ring.scaling.boot_power_w')
-        optional_value(self.drain_power_w, nonnegative_number, 'ring.scaling.drain_power_w')
-        nonnegative_number(self.allocation_cost_per_s, 'ring.scaling.allocation_cost_per_s')
+        object.__setattr__(self, 'idle_power_w', idle_w)
+        object.__setattr__(self, 'max_power_w', max_w)
+        object.__setattr__(
+            self, 'boot_power_w', optional_value(self.boot_power_w, nonnegative_number, f'{_PREFIX}.boot_power_w'),
+        )
+        object.__setattr__(
+            self, 'drain_power_w', optional_value(self.drain_power_w, nonnegative_number, f'{_PREFIX}.drain_power_w'),
+        )
+        object.__setattr__(
+            self,
+            'allocation_cost_per_s',
+            nonnegative_number(self.allocation_cost_per_s, f'{_PREFIX}.allocation_cost_per_s'),
+        )

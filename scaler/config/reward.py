@@ -10,11 +10,18 @@ Esempio TOML nello scenario (tutti i parametri sono opzionali):
     timeout_penalty_s = 10.0 # opzionale (default: 10.0 s, T_timeout equivalente per rifiuti)
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ._validation import nonnegative_number, positive_number
+from ._validation import nonnegative_number, positive_number, validate_mapping
 
+# Prefisso canonico e campi opzionali ammessi nella sezione [*.reward].
+_PREFIX = 'scaler.reward'
+_OPTIONAL_FIELDS = ('w_k', 'w_t', 'k_ref', 'd_ref', 'timeout_penalty_s')
+
+
+############################
+### Reward configuration ###
+############################
 
 @dataclass(frozen=True)
 class RewardConfig:
@@ -27,26 +34,30 @@ class RewardConfig:
     timeout_penalty_s: float = 10.0
 
     def __post_init__(self) -> None:
-        nonnegative_number(self.w_k, 'scaler.reward.w_k')
-        nonnegative_number(self.w_t, 'scaler.reward.w_t')
-        positive_number(self.k_ref, 'scaler.reward.k_ref')
-        positive_number(self.d_ref, 'scaler.reward.d_ref')
-        nonnegative_number(self.timeout_penalty_s, 'scaler.reward.timeout_penalty_s')
+        """Valida e normalizza pesi, scale di riferimento e penalità di timeout della reward."""
+        object.__setattr__(self, 'w_k', nonnegative_number(self.w_k, f'{_PREFIX}.w_k'))
+        object.__setattr__(self, 'w_t', nonnegative_number(self.w_t, f'{_PREFIX}.w_t'))
+        object.__setattr__(self, 'k_ref', positive_number(self.k_ref, f'{_PREFIX}.k_ref'))
+        object.__setattr__(self, 'd_ref', positive_number(self.d_ref, f'{_PREFIX}.d_ref'))
+        object.__setattr__(
+            self,
+            'timeout_penalty_s',
+            nonnegative_number(self.timeout_penalty_s, f'{_PREFIX}.timeout_penalty_s'),
+        )
+
+    ### Parsing ###
 
     @classmethod
-    def parse(cls, data: object, *, prefix: str = 'scaler.reward') -> 'RewardConfig':
-        """Parse della configurazione della funzione di reward."""
+    def parse(cls, data: object, *, prefix: str = _PREFIX) -> 'RewardConfig':
+        """Parse e validazione della configurazione della funzione di reward."""
         if data is None:
             return cls()
-        allowed = {'w_k', 'w_t', 'k_ref', 'd_ref', 'timeout_penalty_s'}
-        if not isinstance(data, Mapping) or data.keys() - allowed:
-            raise ValueError(f'{prefix} ammette solo: {", ".join(sorted(allowed))}')
-        return cls(
-            w_k=nonnegative_number(data.get('w_k', 1.0), f'{prefix}.w_k'),
-            w_t=nonnegative_number(data.get('w_t', 1.0), f'{prefix}.w_t'),
-            k_ref=positive_number(data.get('k_ref', 1.0), f'{prefix}.k_ref'),
-            d_ref=positive_number(data.get('d_ref', 1.0), f'{prefix}.d_ref'),
-            timeout_penalty_s=nonnegative_number(
-                data.get('timeout_penalty_s', 10.0), f'{prefix}.timeout_penalty_s',
-            ),
-        )
+
+        # Verifica la struttura della tabella e le chiavi ammesse; la validazione dei valori avviene in __post_init__.
+        table = validate_mapping(data, prefix, optional=_OPTIONAL_FIELDS)
+        try:
+            return cls(**table)  # type: ignore[arg-type]
+        except ValueError as error:
+            if prefix != _PREFIX:
+                raise ValueError(str(error).replace(_PREFIX, prefix, 1)) from error
+            raise
