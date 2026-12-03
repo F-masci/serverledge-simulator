@@ -243,6 +243,18 @@ class Request:
         self._container = container
         self._warm_execution = container.is_warm
         self._node = container.node
+
+        # Se la durata di servizio non è già fissata, la campiona sul ring di atterraggio.
+        if self._service_duration is None:
+            sampler = self.function.sampler
+            if sampler is None:
+                raise ValueError('La richiesta non ha una durata di servizio fissata e il campionatore non è disponibile')
+            
+            ring = container.node.ring
+            ring_id = ring.id if ring is not None else None
+            ring_speed_factor = ring.speed_factor if ring is not None else 1.0
+            self._service_duration = sampler.sample_service(ring_id=ring_id, ring_speed_factor=ring_speed_factor)
+
         self._handle_change_status(RequestStatus.ACCEPTED, self.on_accepted)
 
     def accept_on_region(self, region: Region) -> None:

@@ -1,7 +1,9 @@
 """Definizione delle funzioni e dei profili di simulazione."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from simulator.random.distributions import (
     ArrivalDistribution, ArrivalPhase, ArrivalProcess, DeterministicArrivalProcess,
@@ -11,16 +13,62 @@ from simulator.random.distributions import (
 )
 from simulator.random.streams import RandomStreams
 from simulator.utils.machine_tag import matches_machine_tag, validate_tag_pattern
-from simulator.utils.validation import enum_value, integer, nonnegative_number, positive_integer, positive_number
+from simulator.utils.validation import (
+    enum_value, integer, nonempty_string, nonnegative_number, positive_integer, positive_number,
+)
 from .runtime import CustomRuntime, Runtime
 
 
 @dataclass(frozen=True)
+class RingServiceProfile:
+    """Override del profilo di servizio di una funzione per uno specifico ring."""
+
+    service_rate: float
+    service_distribution: ServiceDistribution | None = None
+    service_scv: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, 'service_rate', positive_number(self.service_rate, 'function.ring_service_profiles.service_rate'))
+        if self.service_distribution is not None:
+            dist = enum_value(self.service_distribution, ServiceDistribution, 'function.ring_service_profiles.service_distribution')
+            object.__setattr__(self, 'service_distribution', dist)
+        if self.service_scv is not None:
+            if self.service_distribution is ServiceDistribution.DETERMINISTIC:
+                raise ValueError('service_scv è ammesso solo per il servizio gamma')
+            object.__setattr__(self, 'service_scv', positive_number(self.service_scv, 'function.ring_service_profiles.service_scv'))
+
+
+@dataclass(frozen=True)
 class FunctionSampler:
-    """Campionatori di arrivo e servizio associati a una funzione registrata."""
+    """Campionatori di arrivo e servizio (globale e per-ring) associati a una funzione registrata."""
 
     arrivals: ArrivalProcess
     service: ServiceTime
+    _profile: 'FunctionProfile | None' = field(default=None, repr=False, compare=False)
+    _name: str = field(default='', repr=False, compare=False)
+    _streams: RandomStreams | None = field(default=None, repr=False, compare=False)
+    _ring_services: dict[str, ServiceTime] = field(default_factory=dict, repr=False, compare=False)
+
+    def sample_service(self, ring_id: str | None = None, *, ring_speed_factor: float = 1.0) -> float:
+        """Campiona il tempo di servizio secondo la gerarchia a 4 livelli per `(funzione, ring)`."""
+        if self._profile is None or self._streams is None or ring_id is None:
+            return self.service.sample()
+
+        # Usa direttamente il sampler globale quando non è attivo alcun override o speed_factor sul ring.
+        if (
+            ring_id not in self._profile.ring_service_profiles
+            and ring_id not in self._profile.ring_speed_factors
+            and ring_speed_factor == 1.0
+        ):
+            return self.service.sample()
+
+        ring_service = self._ring_services.get(ring_id)
+        if ring_service is None:
+            ring_service = self._profile.build_service_time(
+                self._name, self._streams, ring_id=ring_id, ring_speed_factor=ring_speed_factor,
+            )
+            self._ring_services[ring_id] = ring_service
+        return ring_service.sample()
 
 
 @dataclass(frozen=True)
@@ -38,6 +86,8 @@ class FunctionProfile:
     service_scv: float | None = None
     code_load_time: float = 0.0
     slo_target_s: float | None = None
+    ring_service_profiles: Mapping[str, RingServiceProfile] = field(default_factory=lambda: MappingProxyType({}))
+    ring_speed_factors: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
         nonnegative_number(self.code_load_time, 'function.code_load_time')
@@ -76,6 +126,82 @@ class FunctionProfile:
                 raise ValueError('service_scv è ammesso solo per il servizio gamma')
             positive_number(self.service_scv, 'function.service_scv')
 
+        # Normalizza le mappe opzionali per-ring in viste immutabili validate.
+        profiles = {
+            nonempty_string(ring_id, 'function.ring_service_profiles'): profile
+            for ring_id, profile in self.ring_service_profiles.items()
+        }
+        for ring_id, profile in profiles.items():
+            if not isinstance(profile, RingServiceProfile):
+                raise ValueError(f'function.ring_service_profiles.{ring_id} deve essere un RingServiceProfile')
+            effective_dist = profile.service_distribution or service_dist
+            if profile.service_scv is not None and effective_dist is not ServiceDistribution.GAMMA:
+                raise ValueError('service_scv è ammesso solo per il servizio gamma')
+        object.__setattr__(self, 'ring_service_profiles', MappingProxyType(profiles))
+
+        factors = {
+            nonempty_string(ring_id, 'function.ring_speed_factors'): positive_number(
+                factor, f'function.ring_speed_factors.{ring_id}',
+            )
+            for ring_id, factor in self.ring_speed_factors.items()
+        }
+        object.__setattr__(self, 'ring_speed_factors', MappingProxyType(factors))
+
+    def resolve_service_params(
+        self, ring_id: str | None = None, *, ring_speed_factor: float = 1.0,
+    ) -> tuple[float, ServiceDistribution, float | None]:
+        """Risolve i parametri di servizio `(service_rate, distribution, scv)` per `(funzione, ring)`.
+
+        Ordine di priorità (dal più specifico al più generale):
+            1. Profilo di servizio specifico della funzione sul ring.
+            2. `speed_factor` specifico della funzione sul ring.
+            3. `speed_factor` globale del ring.
+            4. Profilo di servizio globale della funzione.
+        """
+        # Livello 1: profilo specifico della funzione sul ring (vince su qualsiasi speed_factor).
+        if ring_id is not None and ring_id in self.ring_service_profiles:
+            override = self.ring_service_profiles[ring_id]
+            distribution = override.service_distribution or self.service_distribution
+
+            # Usa l'SCV dell'override se presente; altrimenti eredita quello della funzione solo per gamma.
+            if override.service_scv is not None:
+                scv = override.service_scv
+            elif distribution is ServiceDistribution.GAMMA:
+                scv = self.service_scv
+            else:
+                scv = None
+
+            return override.service_rate, distribution, scv
+
+        # Livello 2: speed_factor specifico della funzione sul ring (scala il service_rate globale).
+        if ring_id is not None and ring_id in self.ring_speed_factors:
+            factor = self.ring_speed_factors[ring_id]
+            return self.service_rate * factor, self.service_distribution, self.service_scv
+
+        # Livello 3: speed_factor globale del ring (scala il service_rate globale).
+        if ring_speed_factor != 1.0:
+            return self.service_rate * ring_speed_factor, self.service_distribution, self.service_scv
+
+        # Livello 4: profilo globale della funzione (nessun override né fattore di scala).
+        return self.service_rate, self.service_distribution, self.service_scv
+
+    def build_service_time(
+        self,
+        name: str,
+        streams: RandomStreams,
+        *,
+        ring_id: str | None = None,
+        ring_speed_factor: float = 1.0,
+    ) -> ServiceTime:
+        """Costruisce il generatore di tempi di servizio risolto per il ring indicato (o globale)."""
+        rate, dist, scv = self.resolve_service_params(ring_id, ring_speed_factor=ring_speed_factor)
+        mean = 1 / rate
+        if dist is ServiceDistribution.DETERMINISTIC:
+            return DeterministicServiceTime(mean)
+
+        stream_id = name if ring_id is None else f'{name}@{ring_id}'
+        return GammaServiceTime(mean, 1.0 if scv is None else scv, streams, stream_id=stream_id)
+
     def build_sampler(
         self, name: str, streams: RandomStreams,
     ) -> FunctionSampler:
@@ -100,18 +226,27 @@ class FunctionProfile:
         else:
             arrivals = PoissonArrivalProcess(self.arrival_rate, streams, stream_id=name)
 
-        service: ServiceTime
-        mean = 1 / self.service_rate
-        if self.service_distribution is ServiceDistribution.DETERMINISTIC:
-            service = DeterministicServiceTime(mean)
-        else:
-            scv = self.service_scv if self.service_scv is not None else 1.0
-            service = GammaServiceTime(mean, scv, streams, stream_id=name)
-        return FunctionSampler(arrivals, service)
+        service = self.build_service_time(name, streams)
+        return FunctionSampler(arrivals, service, _profile=self, _name=name, _streams=streams)
 
     #####################
     ### Serialization ###
     #####################
+
+    def __getstate__(self) -> dict:
+        """Serializza lo stato convertendo le viste immutabili in dizionari picklabili."""
+        return {
+            **self.__dict__,
+            'ring_service_profiles': dict(self.ring_service_profiles),
+            'ring_speed_factors': dict(self.ring_speed_factors),
+        }
+
+    def __setstate__(self, state: dict) -> None:
+        """Ripristina lo stato riavvolgendo le mappe per-ring in MappingProxyType."""
+        for key, value in state.items():
+            if key in ('ring_service_profiles', 'ring_speed_factors'):
+                value = MappingProxyType(value)
+            object.__setattr__(self, key, value)
 
     def __str__(self) -> str:
         """Restituisce una descrizione leggibile del profilo di simulazione."""

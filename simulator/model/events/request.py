@@ -36,16 +36,11 @@ class ArrivalEvent(Event):
         if sampler is None:
             raise RuntimeError("La funzione dell'arrivo deve avere un campionatore")
 
-        # TODO: campionare servizio e cold start dopo il placement, da profili
-        # calibrati per funzione e destinazione (architettura, capacità e carico).
-        # Calibrare anche la latenza di offloading per tratta con misure del reale.
-        service_duration = sampler.service.sample()
         can_offload = self.ctx.scenario.invocation.can_offload
 
-        # Crea la richiesta con i parametri campionati e applica subito i suoi binding.
+        # Crea la richiesta senza durata di servizio: verrà campionata al placement sul ring.
         request = Request(
             self.function,
-            service_duration=service_duration,
             arrival_time=now,
             can_offload=can_offload,
         )

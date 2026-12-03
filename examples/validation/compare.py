@@ -87,7 +87,7 @@ def _simulate_outcomes(
     scenario: Scenario, total_requests: int,
 ) -> tuple[list[Arrival], list[Outcome], dict | None, list[dict]]:
     """Esegue la traccia sul simulatore e raccoglie esiti, metriche scaler ed eventi di topologia."""
-    arrivals: list[Arrival] = []
+    recorded_arrivals: list[tuple[int, str, float, object]] = []
     simulated: Counter[str] = Counter()
     simulated_outcomes: list[Outcome] = []
     sim_scaling_events: list[dict] = []
@@ -95,9 +95,7 @@ def _simulate_outcomes(
 
     def record(event: Notification) -> None:
         if isinstance(event, RequestArrived) and event.run_id == simulation.run_id:
-            duration = event.request.service_duration
-            assert duration is not None
-            arrivals.append(Arrival(len(arrivals) + 1, event.function.name, event.sim_time_s, duration))
+            recorded_arrivals.append((len(recorded_arrivals) + 1, event.function.name, event.sim_time_s, event.request))
         elif isinstance(event, RequestCompleted):
             node_name = event.node.id.key if event.node is not None else None
             fallback_region = event.region.name if getattr(event, "region", None) is not None else None
@@ -130,6 +128,14 @@ def _simulate_outcomes(
         simulation.run(arrivals=total_requests)
     finally:
         unsubscribe()
+
+    arrivals: list[Arrival] = []
+    for seq, fn_name, arrival_s, req in recorded_arrivals:
+        duration = req.service_duration
+        if duration is None:
+            assert req.function.sampler is not None
+            duration = req.function.sampler.service.sample()
+        arrivals.append(Arrival(seq, fn_name, arrival_s, duration))
 
     primary_region = simulation.regions.get(scenario.primary_region)
     sim_scaler = (

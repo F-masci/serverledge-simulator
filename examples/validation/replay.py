@@ -38,20 +38,27 @@ class Arrival:
 
 
 def sample_arrivals(scenario: Scenario, count: int) -> list[Arrival]:
-    arrivals: list[Arrival] = []
+    recorded: list[tuple[int, str, float, object]] = []
     simulation = Simulation(scenario)
 
     def record(event: Notification) -> None:
         if isinstance(event, RequestArrived) and event.run_id == simulation.run_id:
-            duration = event.request.service_duration
-            assert duration is not None
-            arrivals.append(Arrival(len(arrivals) + 1, event.function.name, event.sim_time_s, duration))
+            recorded.append((len(recorded) + 1, event.function.name, event.sim_time_s, event.request))
 
     unsubscribe = observer.subscribe(record)
     try:
         simulation.run(arrivals=count)
     finally:
         unsubscribe()
+
+    # Legge la durata risolta sul ring di atterraggio; per richieste rifiutate prima del placement usa il sampler base.
+    arrivals: list[Arrival] = []
+    for seq, fn_name, arrival_s, req in recorded:
+        duration = req.service_duration
+        if duration is None:
+            assert req.function.sampler is not None
+            duration = req.function.sampler.service.sample()
+        arrivals.append(Arrival(seq, fn_name, arrival_s, duration))
     return arrivals
 
 

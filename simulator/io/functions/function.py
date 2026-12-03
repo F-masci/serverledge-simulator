@@ -25,11 +25,12 @@ Esempio TOML nello scenario:
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from simulator.model.execution.function import Function, FunctionProfile
+from simulator.model.execution.function import Function, FunctionProfile, RingServiceProfile
 from simulator.model.execution.runtime import Runtime
 from simulator.random import ArrivalDistribution, ArrivalPhase, ServiceDistribution
 from simulator.utils.validation import (
     enum_value,
+    mapping,
     nonempty_string,
     nonnegative_number,
     positive_integer,
@@ -48,9 +49,11 @@ _OPTIONAL_FIELDS = (
     'custom_image', 'max_concurrency', 'supported_archs', 'tag_pattern',
     'tar_function_code', 'arrival_distribution', 'arrival_scv', 'arrival_phases',
     'arrival_trace_path', 'service_distribution', 'service_scv', 'code_load_time',
-    'slo_target_s',
+    'slo_target_s', 'ring_service_profiles', 'ring_speed_factors',
 )
 _PHASE_REQUIRED_FIELDS = ('start_s', 'rate')
+_RING_PROFILE_REQUIRED_FIELDS = ('service_rate',)
+_RING_PROFILE_OPTIONAL_FIELDS = ('service_distribution', 'service_scv')
 
 
 ##############################
@@ -133,6 +136,16 @@ class _FunctionConfig:
             if 'arrival_phases' in data
             else None
         )
+        ring_service_profiles = (
+            cls._parse_ring_service_profiles(data['ring_service_profiles'])
+            if 'ring_service_profiles' in data
+            else {}
+        )
+        ring_speed_factors = (
+            cls._parse_ring_speed_factors(data['ring_speed_factors'])
+            if 'ring_speed_factors' in data
+            else {}
+        )
 
         return FunctionProfile(
             arrival_rate=data['arrival_rate'],
@@ -154,7 +167,40 @@ class _FunctionConfig:
             service_scv=data.get('service_scv'),
             code_load_time=data.get('code_load_time', 0),
             slo_target_s=data.get('slo_target_s'),
+            ring_service_profiles=ring_service_profiles,
+            ring_speed_factors=ring_speed_factors,
         )
+
+    @staticmethod
+    def _parse_ring_service_profiles(raw_profiles: object) -> dict[str, RingServiceProfile]:
+        """Valida la mappa opzionale `ring_id -> profilo di servizio specifico`."""
+        table = mapping(raw_profiles, 'ring_service_profiles')
+        parsed: dict[str, RingServiceProfile] = {}
+        for raw_ring_id, raw_entry in table.items():
+            ring_id = nonempty_string(raw_ring_id, 'ring_service_profiles')
+            entry = validate_mapping(
+                raw_entry,
+                f'ring_service_profiles.{ring_id}',
+                required=_RING_PROFILE_REQUIRED_FIELDS,
+                optional=_RING_PROFILE_OPTIONAL_FIELDS,
+            )
+            parsed[ring_id] = RingServiceProfile(
+                service_rate=entry['service_rate'],
+                service_distribution=entry.get('service_distribution'),
+                service_scv=entry.get('service_scv'),
+            )
+        return parsed
+
+    @staticmethod
+    def _parse_ring_speed_factors(raw_factors: object) -> dict[str, float]:
+        """Valida la mappa opzionale `ring_id -> speed_factor (> 0)` della funzione."""
+        table = mapping(raw_factors, 'ring_speed_factors')
+        return {
+            nonempty_string(raw_ring_id, 'ring_speed_factors'): positive_number(
+                raw_val, f'ring_speed_factors.{raw_ring_id}',
+            )
+            for raw_ring_id, raw_val in table.items()
+        }
 
     @staticmethod
     def _parse_arrival_phases(raw_phases: object) -> tuple[ArrivalPhase, ...]:

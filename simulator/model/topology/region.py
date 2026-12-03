@@ -208,6 +208,7 @@ class Region:
                 arch=ring.arch, memory=ring.memory_mb, cpus=ring.cpus,
                 replicas=ring.replicas if ring.replicas is not None else default_ring_replicas,
                 machine_tag=ring.machine_tag,
+                speed_factor=ring.speed_factor,
             )
             for node in ring.nodes:
                 eviction_rng = streams.stream(StreamKind.EVICTION, f'{self._name}/{ring.id}/{node.name}')
@@ -271,10 +272,12 @@ class Region:
         cpus: float,
         replicas: int,
         machine_tag: str | None = None,
+        speed_factor: float = 1.0,
     ) -> ArchitectureRing:
         """Crea un anello sull'infrastruttura della regione (ereditando i binding configurati)."""
         return infrastructure.create_ring(
-            ring_id, arch=arch, memory=memory, cpus=cpus, replicas=replicas, machine_tag=machine_tag,
+            ring_id, arch=arch, memory=memory, cpus=cpus, replicas=replicas,
+            machine_tag=machine_tag, speed_factor=speed_factor,
         )
 
     @staticmethod

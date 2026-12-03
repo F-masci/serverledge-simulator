@@ -31,7 +31,7 @@ from ..scaler import RingScalingConfig
 
 # Campi obbligatori e opzionali della definizione di un ring.
 _REQUIRED_FIELDS = ('id', 'arch', 'memory_mb', 'cpus', 'nodes')
-_OPTIONAL_FIELDS = ('replicas', 'machine_tag', 'scaling')
+_OPTIONAL_FIELDS = ('replicas', 'machine_tag', 'scaling', 'speed_factor')
 
 
 ##########################
@@ -50,6 +50,7 @@ class _RingConfig:
     replicas: int | None
     nodes: tuple[_NodeConfig, ...]
     scaling: RingScalingConfig | None = None
+    speed_factor: float = 1.0
 
     ### Parsing ###
 
@@ -66,6 +67,7 @@ class _RingConfig:
         memory_mb = positive_integer(table['memory_mb'], 'ring.memory_mb')
         cpus = positive_number(table['cpus'], 'ring.cpus')
         replicas = positive_integer(table['replicas'], 'ring.replicas') if 'replicas' in table else None
+        speed_factor = positive_number(table.get('speed_factor', 1.0), 'ring.speed_factor')
 
         # Valida gli eventuali parametri di autoscaling del ring.
         scaling = optional_value(
@@ -77,7 +79,7 @@ class _RingConfig:
         # Valida i nodi del ring verificandone unicità e compatibilità del machine_tag.
         nodes = cls._parse_nodes(table['nodes'], ring_id, ring_tag)
 
-        return cls(ring_id, arch, ring_tag, memory_mb, cpus, replicas, nodes, scaling)
+        return cls(ring_id, arch, ring_tag, memory_mb, cpus, replicas, nodes, scaling, speed_factor)
 
     ### Validation helpers ###
 

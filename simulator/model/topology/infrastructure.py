@@ -62,6 +62,7 @@ class Infrastructure:
         self, ring_id: str, *,
         arch: str | None = None, memory: int | None = None, cpus: float | None = None,
         replicas: int | None = None, machine_tag: str | None = None,
+        speed_factor: float = 1.0,
     ) -> ArchitectureRing:
         """Crea un anello configurato o restituisce quello identificato dall'ID."""
         ring_id = nonempty_string(ring_id, 'ring_id')
@@ -80,7 +81,7 @@ class Infrastructure:
         replicas = 128 if replicas is None else replicas
         ring = ArchitectureRing(
             ring_id, arch, memory, cpus, infrastructure=self, replicas=replicas,
-            machine_tag=resolved_tag, node_bindings=self._node_bindings,
+            machine_tag=resolved_tag, speed_factor=speed_factor, node_bindings=self._node_bindings,
         )
 
         # Registra l'anello prima di notificare la creazione.

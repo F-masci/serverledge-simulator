@@ -35,16 +35,18 @@ class ArchitectureRing:
         replicas: int = 128,
         *,
         machine_tag: str | None = None,
+        speed_factor: float = 1.0,
         node_bindings: 'NodeBindings | None' = None,
     ) -> None:
         # Identificatore univoco dell'anello
         self._id = nonempty_string(ring_id, 'ring_id')
 
-        # Capacità e machine_tag comuni a tutti i nodi dell'anello (1 ring = 1 machine_tag come in Go)
+        # Capacità, machine_tag e fattore di velocità comuni a tutti i nodi dell'anello (1 ring = 1 machine_tag come in Go)
         self._arch = nonempty_string(arch, 'arch')
         self._machine_tag = self._arch if not machine_tag else nonempty_string(machine_tag, 'machine_tag')
         self._memory = positive_integer(memory, 'memory')
         self._cpus = positive_number(cpus, 'cpus')
+        self._speed_factor = positive_number(speed_factor, 'speed_factor')
 
         # Riferimento all'infrastruttura che possiede l'anello e binding dei nodi
         self._infrastructure = infrastructure
@@ -74,6 +76,11 @@ class ArchitectureRing:
     def machine_tag(self) -> str:
         """Restituisce il machine_tag comune ai nodi dell'anello."""
         return self._machine_tag
+
+    @property
+    def speed_factor(self) -> float:
+        """Restituisce il fattore di velocità globale del ring (> 1.0 più veloce)."""
+        return self._speed_factor
 
     ### Infrastructure ###
 
