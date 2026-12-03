@@ -23,5 +23,10 @@ source_paths = [
     "simulator/utils/welford.py",
 ]
 do_not_mutate = ["examples/*"]
-pytest_add_cli_args_test_selection = ["tests", "--ignore=tests/test_scaler.py"]
+pytest_add_cli_args_test_selection = [
+    "tests",
+    "--ignore=tests/test_scaler.py",
+    "--ignore=tests/test_grpc_mappers.py",
+    "--ignore=tests/test_grpc_zone_controller.py",
+]
 also_copy = ["simulator", "scaler", "trainer", "examples/scenarios"]
