@@ -9,12 +9,13 @@ from ..contracts import (
 )
 from .v1 import scaling_pb2
 
+# Mappe di traduzione tra enum di dominio e costanti Protobuf infrascaler.v1.
 _ACTION_TO_PROTO = {
     ScalingActionKind.HOLD: scaling_pb2.SCALING_ACTION_KIND_HOLD,
     ScalingActionKind.SCALE_OUT: scaling_pb2.SCALING_ACTION_KIND_SCALE_OUT,
     ScalingActionKind.SCALE_IN: scaling_pb2.SCALING_ACTION_KIND_SCALE_IN,
 }
-_PROTO_TO_ACTION = {v: k for k, v in _ACTION_TO_PROTO.items()}
+_PROTO_TO_ACTION = {proto_val: kind for kind, proto_val in _ACTION_TO_PROTO.items()}
 
 _PROTO_TO_OUTCOME = {
     scaling_pb2.COMMAND_OUTCOME_ACCEPTED: CommandOutcome.ACCEPTED,
@@ -24,6 +25,10 @@ _PROTO_TO_OUTCOME = {
     scaling_pb2.COMMAND_OUTCOME_FAILED: CommandOutcome.FAILED,
 }
 
+
+###########################
+### Protobuf converters ###
+###########################
 
 def ring_observation_from_proto(msg: scaling_pb2.RingObservation) -> RingObservation:
     """Converte la risposta Protobuf `ObserveRing` nel DTO `RingObservation`."""
@@ -65,10 +70,12 @@ def command_to_proto(command: ScalingCommand, *, deadline_s: float = 0.0) -> sca
 
 def result_from_proto(msg: scaling_pb2.ScalingResult) -> ScalingResult:
     """Converte la risposta Protobuf `ExecuteScalingCommand`/`GetCommandStatus` in `ScalingResult`."""
+    # Verifica che azione ed esito ricevuti dal server siano mappati nel contratto locale.
     if msg.command.action not in _PROTO_TO_ACTION:
         raise ValueError(f'Unsupported ScalingActionKind proto value: {msg.command.action}')
     if msg.outcome not in _PROTO_TO_OUTCOME:
         raise ValueError(f'Unsupported CommandOutcome proto value: {msg.outcome}')
+
     return ScalingResult(
         command=ScalingCommand(
             command_id=msg.command.command_id,
