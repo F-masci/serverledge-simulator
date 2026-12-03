@@ -4,8 +4,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 
+####################
+### Action enums ###
+####################
+
 class ScalingActionKind(StrEnum):
     """Tipo di operazione di scaling decidibile dallo Zone Controller."""
+
     HOLD = 'hold'            # Mantieni: non avvia nuove operazioni; quelle in corso proseguono.
     SCALE_OUT = 'scale_out'  # Avvia: acquisisce e registra un nuovo nodo nel pool/ring.
     SCALE_IN = 'scale_in'    # Consolida: seleziona un nodo, lo esclude dal routing e ne attende il drain.
@@ -13,12 +18,17 @@ class ScalingActionKind(StrEnum):
 
 class CommandOutcome(StrEnum):
     """Esito della richiesta di scaling gestita dall'Infra Controller."""
-    ACCEPTED = 'accepted'
-    REJECTED = 'rejected'
-    IN_PROGRESS = 'in_progress'
-    COMPLETED = 'completed'
-    FAILED = 'failed'
 
+    ACCEPTED = 'accepted'        # Comando accettato e preso in carico dall'Infra Controller.
+    REJECTED = 'rejected'        # Comando rifiutato per vincoli di capacità, stato o validazione.
+    IN_PROGRESS = 'in_progress'  # Operazione di scaling attualmente in corso (boot o drain).
+    COMPLETED = 'completed'      # Operazione conclusa con successo.
+    FAILED = 'failed'            # Operazione fallita durante l'attuazione.
+
+
+############################
+### Commands and results ###
+############################
 
 @dataclass(frozen=True)
 class ScalingCommand:

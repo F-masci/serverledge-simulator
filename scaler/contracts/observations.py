@@ -2,8 +2,13 @@
 
 from dataclasses import dataclass
 
+# Numero di feature numeriche per ring nell'osservazione codificata per l'agente RL.
 FEATURES_PER_RING = 13
 
+
+########################
+### Ring observation ###
+########################
 
 @dataclass(frozen=True)
 class RingObservation:
@@ -29,6 +34,8 @@ class RingObservation:
     can_scale_out: bool
     can_scale_in: bool
 
+    ### Serialization ###
+
     def to_metrics_dict(self) -> dict[str, float | int]:
         """Esporta le metriche osservate del ring in formato serializzabile."""
         return {
@@ -47,6 +54,10 @@ class RingObservation:
             'interval_rejections': self.interval_rejections,
         }
 
+
+########################
+### Zone observation ###
+########################
 
 @dataclass(frozen=True)
 class ZoneObservation:

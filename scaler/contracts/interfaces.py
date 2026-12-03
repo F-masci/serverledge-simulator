@@ -8,6 +8,10 @@ from .actions import ScalingCommand, ScalingResult
 from .observations import ZoneObservation
 
 
+######################
+### Scaling policy ###
+######################
+
 class ScalingPolicy(ABC):
     """Contratto comune per tutte le policy decisionali (PPO, DDQN, Rainbow, soglie, ecc.)."""
 
@@ -23,8 +27,14 @@ class ScalingPolicy(ABC):
         """Seleziona un indice di azione ammissibile dato osservazione e maschera."""
 
 
+#######################
+### Scaling backend ###
+#######################
+
 class ScalingBackend(ABC):
     """Contratto comune verso l'attuazione: simulatore oppure Infra Controller Go via gRPC."""
+
+    ### Properties ###
 
     @property
     @abstractmethod
@@ -35,6 +45,8 @@ class ScalingBackend(ABC):
     @abstractmethod
     def ring_ids(self) -> tuple[str, ...]:
         """Elenco ordinato e deterministico degli ID dei ring della zona."""
+
+    ### Operations ###
 
     @abstractmethod
     def observe(self) -> ZoneObservation:
