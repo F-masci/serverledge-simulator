@@ -1,7 +1,5 @@
 """Modulo PyTorch Ray RLlib per Double DQN con action masking (New API Stack)."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any
 

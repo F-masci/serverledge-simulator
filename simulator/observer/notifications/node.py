@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, ClassVar
 
 from simulator.model.execution.container import ContainerState, DockerContainer
 from simulator.model.topology.node import Node
+from simulator.model.topology.ring import ArchitectureRing
 from .notification import Notification, NotificationType
 
 if TYPE_CHECKING:
     from simulator.model.topology.region import Region
-    from simulator.model.topology.ring import ArchitectureRing
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,7 @@ class NodeRegistered(Notification):
     run_id: str
     sim_time_s: float
     region: 'Region'
-    ring: 'ArchitectureRing'
+    ring: ArchitectureRing
     node: Node
     resources: ResourceSnapshot
     containers: tuple[ContainerSnapshot, ...]
@@ -120,7 +120,7 @@ class NodeRemoved(Notification):
     run_id: str
     sim_time_s: float
     region: 'Region'
-    ring: 'ArchitectureRing'
+    ring: ArchitectureRing
     node: Node
     resources: ResourceSnapshot
 

@@ -14,11 +14,11 @@ from scaler.contracts import (
     CommandOutcome, ScalingActionKind, ScalingCommand, ScalingResult,
 )
 from simulator.io.scaler import RingScalingConfig
+from simulator.model.topology.infrastructure import Infrastructure
 from simulator.model.topology.node import Node
 from simulator.model.topology.ring import ArchitectureRing
 
 if TYPE_CHECKING:
-    from simulator.model.topology.infrastructure import Infrastructure
     from simulator.model.topology.region import Region
 
 
@@ -356,7 +356,7 @@ class RegionActuator:
 
     def __init__(
         self,
-        region: 'Region',
+        region: Region,
         ring_configs: Mapping[str, RingScalingConfig],
         default_config: RingScalingConfig,
         *,

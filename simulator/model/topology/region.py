@@ -8,20 +8,20 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from numpy.random import Generator
 from simulator.random.streams import RandomStreams, StreamKind
 from .infrastructure import Infrastructure
 from .node import Node
+from .ring import ArchitectureRing
 from ..execution.request import Request
 from ..scaling import Scaler
 from ..scheduling.load_balancer import LoadBalancer
 
 if TYPE_CHECKING:
-    from numpy.random import Generator
     from ray.rllib.core.rl_module.rl_module import RLModule
     from simulator.bindings import ActuatorBindings, NodeBindings
     from simulator.io.scenario import Scenario
     from scaler.rllib import RLlibPPOPolicy
-    from .ring import ArchitectureRing
 
 
 class RegionMode(StrEnum):
@@ -44,10 +44,10 @@ class Region:
         self,
         name: str,
         *,
-        scenario: 'Scenario | None' = None,
-        node_bindings: 'NodeBindings | None' = None,
-        actuator_bindings: 'ActuatorBindings | None' = None,
-        scaler_agent: 'RLlibPPOPolicy | RLModule | None' = None,
+        scenario: Scenario | None = None,
+        node_bindings: NodeBindings | None = None,
+        actuator_bindings: ActuatorBindings | None = None,
+        scaler_agent: RLlibPPOPolicy | RLModule | None = None,
     ) -> None:
         # Identificativo univoco della regione
         self._name = name
@@ -58,7 +58,7 @@ class Region:
         self._offload_latency_by_source_s: Mapping[str, float] = MappingProxyType({})
         self._has_load_balancer: bool = True
         self._infrastructure: Infrastructure | None = None
-        self._scaler: 'Scaler | None' = None
+        self._scaler: Scaler | None = None
 
         if scenario is not None:
             config = scenario.regions[name]
@@ -120,7 +120,7 @@ class Region:
         return self._infrastructure
 
     @property
-    def scaler(self) -> 'Scaler | None':
+    def scaler(self) -> Scaler | None:
         """Scaler RL della regione, o None se l'autoscaling è disabilitato."""
         return self._scaler
 
@@ -147,7 +147,7 @@ class Region:
 
     ## Infra management ##
 
-    def _build_load_balancer(self, region_config, config, scenario: 'Scenario') -> tuple[LoadBalancer, int]:
+    def _build_load_balancer(self, region_config, config, scenario: Scenario) -> tuple[LoadBalancer, int]:
         """Costruisce il load balancer regionale e restituisce anche le repliche di default dei ring."""
         stream_id = 'load_balancer' if self._name == scenario.primary_region else f'load_balancer/{self._name}'
         lb_mode = region_config.load_balancer or scenario.load_balancer
@@ -184,9 +184,9 @@ class Region:
 
     def _build_infrastructure(
         self,
-        scenario: 'Scenario',
+        scenario: Scenario,
         *,
-        node_bindings: 'NodeBindings | None' = None,
+        node_bindings: NodeBindings | None = None,
     ) -> Infrastructure:
         """Costruisce load balancer, anelli e nodi della regione a partire dallo scenario."""
         region_config = scenario.regions[self._name]
@@ -222,11 +222,11 @@ class Region:
 
     def _build_scaler(
         self,
-        scenario: 'Scenario',
+        scenario: Scenario,
         *,
-        actuator_bindings: 'ActuatorBindings | None' = None,
-        agent: 'RLlibPPOPolicy | RLModule | None' = None,
-    ) -> 'Scaler | None':
+        actuator_bindings: ActuatorBindings | None = None,
+        agent: RLlibPPOPolicy | RLModule | None = None,
+    ) -> Scaler | None:
         """Costruisce lo scaler regionale se configurato sulla regione o sullo scenario."""
         region_config = scenario.regions[self._name]
         scaler_config = region_config.scaler if region_config.scaler is not None else scenario.scaler
@@ -286,7 +286,7 @@ class Region:
         *,
         idle_timeout: float = 600,
         queue_capacity: int = 0,
-        eviction_rng: 'Generator | None' = None,
+        eviction_rng: Generator | None = None,
     ) -> Node:
         """Crea un nodo nell'anello indicato (applicando i binding al livello dell'anello)."""
         return infrastructure.create_node(

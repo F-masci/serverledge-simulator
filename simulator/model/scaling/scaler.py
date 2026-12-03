@@ -1,7 +1,5 @@
 """Adattatore dello scaler regionale per il simulatore (delega il core a ZoneController)."""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping
 from typing import Any, ClassVar, Never, TYPE_CHECKING

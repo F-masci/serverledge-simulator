@@ -1,13 +1,9 @@
 """Specifica dei binding di ciclo di vita da associare alle richieste."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from simulator.model.execution.request import Request, RequestStatus
+from simulator.model.execution.request import Request, RequestStatus
 
 
 @dataclass(frozen=True)

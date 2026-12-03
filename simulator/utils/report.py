@@ -2,10 +2,8 @@
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ..observer import FinalStatistics
+from ..observer import FinalStatistics
 
 
 _MEAN_RESPONSE_LABEL = 'Risposta media'
@@ -234,7 +232,7 @@ def format_metrics(metrics: dict) -> str:
     return '\n\n'.join(sections)
 
 
-def format_final_report(statistics: 'FinalStatistics', scenario: Path) -> str:
+def format_final_report(statistics: FinalStatistics, scenario: Path) -> str:
     """Formatta il report della CLI a partire dalla notifica finale della replica."""
     outcomes = {'completed': 'Terminata', 'interrupted': 'Interrotta', 'failed': 'Fallita'}
     header = _section('Riepilogo simulazione', (

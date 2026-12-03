@@ -1,15 +1,11 @@
 """Specifica dei binding di ciclo di vita da associare all'attuatore regionale."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from simulator.model.topology.node import Node
-    from simulator.model.topology.region import Region
-    from simulator.model.scaling.actuator import DrainingOp, ProvisioningOp, RegionActuator
+from simulator.model.scaling.actuator import DrainingOp, ProvisioningOp, RegionActuator
+from simulator.model.topology.node import Node
+from simulator.model.topology.region import Region
 
 
 @dataclass(frozen=True)

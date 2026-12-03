@@ -1,7 +1,5 @@
 """Policy decisionali deterministiche condivise tra simulatore e Zone Controller reale."""
 
-from __future__ import annotations
-
 import numpy as np
 
 from ..contracts import FEATURES_PER_RING, ScalingActionKind, ScalingPolicy

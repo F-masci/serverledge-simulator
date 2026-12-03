@@ -1,7 +1,5 @@
 """Test end-to-end di `GrpcScalingBackend` e `ZoneControllerDaemon` su gRPC reale."""
 
-from __future__ import annotations
-
 from concurrent import futures
 import unittest
 

@@ -1,7 +1,5 @@
 """Daemon periodico CLI dello Zone Controller collegato agli Infra Controller Go via gRPC."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import logging

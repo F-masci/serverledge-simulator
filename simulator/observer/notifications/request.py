@@ -5,15 +5,15 @@ from dataclasses import dataclass, field
 from logging import DEBUG, INFO
 from typing import TYPE_CHECKING, ClassVar
 
+from simulator.model.execution.container import DockerContainer
 from simulator.model.execution.function import Function
 from simulator.model.execution.request import Request
+from simulator.model.topology.node import Node
+from simulator.model.topology.ring import ArchitectureRing
 from .notification import Notification, NotificationType
 
 if TYPE_CHECKING:
-    from simulator.model.execution.container import DockerContainer
-    from simulator.model.topology.node import Node
     from simulator.model.topology.region import Region
-    from simulator.model.topology.ring import ArchitectureRing
 
 
 _STR_LABELS: dict[str, str] = {
@@ -40,7 +40,7 @@ class _RequestNotification(Notification, ABC):
     sim_time_s: float
     request: Request
     region: 'Region | None' = field(default=None, kw_only=True)
-    ring: 'ArchitectureRing | None' = field(default=None, kw_only=True)
+    ring: ArchitectureRing | None = field(default=None, kw_only=True)
 
     ### Domain references ###
 
@@ -95,7 +95,7 @@ class RequestQueued(_RequestNotification):
     type: ClassVar[NotificationType] = NotificationType.REQUEST_QUEUED
     level: ClassVar[int] = DEBUG
 
-    node: 'Node'
+    node: Node
 
     def _data(self) -> dict:
         return {**super()._data(), 'node_id': self.node.id.key}
@@ -108,7 +108,7 @@ class RequestDequeued(_RequestNotification):
     type: ClassVar[NotificationType] = NotificationType.REQUEST_DEQUEUED
     level: ClassVar[int] = DEBUG
 
-    node: 'Node'
+    node: Node
 
     def _data(self) -> dict:
         return {**super()._data(), 'node_id': self.node.id.key}
@@ -142,7 +142,7 @@ class RequestAccepted(_RequestNotification):
     type: ClassVar[NotificationType] = NotificationType.REQUEST_ACCEPTED
     level: ClassVar[int] = INFO
 
-    node: 'Node | None'
+    node: Node | None
     warm: bool | None = field(default=None, kw_only=True)
     queue_wait_s: float | None = field(default=None, kw_only=True)
 
@@ -163,7 +163,7 @@ class RequestRejectionReturning(_RequestNotification):
     level: ClassVar[int] = DEBUG
 
     reason: str
-    node: 'Node | None'
+    node: Node | None
 
     def _data(self) -> dict:
         return {
@@ -181,7 +181,7 @@ class RequestRejected(_RequestNotification):
     level: ClassVar[int] = INFO
 
     reason: str
-    node: 'Node | None'
+    node: Node | None
 
     def _data(self) -> dict:
         return {
@@ -198,8 +198,8 @@ class RequestCompleted(_RequestNotification):
     type: ClassVar[NotificationType] = NotificationType.REQUEST_COMPLETED
     level: ClassVar[int] = INFO
 
-    node: 'Node | None'
-    container: 'DockerContainer | None'
+    node: Node | None
+    container: DockerContainer | None
     response_time_s: float
     service_time_s: float | None = field(default=None, kw_only=True)
 

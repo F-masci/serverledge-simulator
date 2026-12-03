@@ -31,7 +31,7 @@ class SchedulingPolicy(StrEnum):
     CLOUD_ONLY = 'cloudonly'
 
     @classmethod
-    def _missing_(cls, value: object) -> 'SchedulingPolicy | None':
+    def _missing_(cls, value: object) -> SchedulingPolicy | None:
         # CreateSchedulingPolicy in Go ricade sulla policy locale per nomi sconosciuti.
         return cls.DEFAULT if isinstance(value, str) else None
 
@@ -43,7 +43,7 @@ class NodeScheduling:
     policy: SchedulingPolicy = SchedulingPolicy.DEFAULT
     fallback_local: bool = False
     nearest_neighbors: tuple[Node, ...] | None = None
-    remote_region: 'Region | None' = None
+    remote_region: Region | None = None
     offloading_cache_validity_s: float = 60.0
 
     #####################
@@ -92,12 +92,12 @@ class OffloadingScheduler(ABC):
         self._settings = settings
 
     @staticmethod
-    def create(nodes: Callable[[], tuple[Node, ...]], settings: NodeScheduling) -> 'OffloadingScheduler':
+    def create(nodes: Callable[[], tuple[Node, ...]], settings: NodeScheduling) -> OffloadingScheduler:
         """Costruisce lo scheduler della policy configurata sul nodo."""
         return _SCHEDULER_TYPES[settings.policy](nodes, settings)
 
     @abstractmethod
-    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> 'Node | Region | None':
+    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> Node | Region | None:
         """Restituisce un destinatario per l'inoltro o None dopo una decisione locale."""
 
     @staticmethod
@@ -221,7 +221,7 @@ class EdgeOnlyScheduler(OffloadingScheduler):
 class CloudOnlyScheduler(OffloadingScheduler):
     """Delega l'esecuzione alla regione remota configurata sul nodo."""
 
-    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> 'Region | None':
+    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> Region | None:
         """Restituisce la regione remota se l'inoltro è consentito, altrimenti rifiuta."""
 
         # Se l'invocazione non può essere inoltrata, rifiuta la richiesta.
@@ -241,7 +241,7 @@ class CloudOnlyScheduler(OffloadingScheduler):
 class EdgeCloudScheduler(CloudOnlyScheduler):
     """Dà priorità all'esecuzione locale e usa la regione remota come fallback."""
 
-    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> 'Region | None':
+    def schedule(self, request: Request, node: Node, *, now: float = 0.0) -> Region | None:
         """Tenta l'ammissione locale immediata e applica la policy cloud se fallisce."""
 
         # Se l'invocazione può essere eseguita localmente, tenta l'ammissione senza accodare la richiesta.

@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, ClassVar
 from simulator.model.execution.container import ContainerState, DockerContainer
 from simulator.model.execution.function import Function
 from simulator.model.topology.node import Node
+from simulator.model.topology.ring import ArchitectureRing
 from .node import ResourceSnapshot
 from .notification import Notification, NotificationType
 
 if TYPE_CHECKING:
     from simulator.model.topology.region import Region
-    from simulator.model.topology.ring import ArchitectureRing
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class _ContainerNotification(Notification, ABC):
 
     run_id: str
     sim_time_s: float
-    ring: 'ArchitectureRing'
+    ring: ArchitectureRing
     node: Node
     container: DockerContainer
     region: 'Region | None' = field(default=None, kw_only=True)

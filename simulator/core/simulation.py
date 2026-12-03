@@ -18,6 +18,7 @@ from simulator.model.events import (
 )
 from simulator.model.execution.container import DockerContainer
 from simulator.model.execution.request import Request, RequestStatus
+from simulator.model.scaling.actuator import DrainingOp, ProvisioningOp
 from simulator.model.scheduling.offloading import NodeScheduling
 from simulator.model.topology.node import Node
 from simulator.model.topology.region import Region
@@ -30,7 +31,6 @@ from .engine import SimulationEngine
 
 if TYPE_CHECKING:
     from ray.rllib.core.rl_module.rl_module import RLModule
-    from simulator.model.scaling.actuator import DrainingOp, ProvisioningOp
     from scaler.rllib import RLlibPPOPolicy
 
 
@@ -388,7 +388,7 @@ class Simulation:
         return None
 
     def _schedule_node_provisioning(
-        self, region: Region, op: 'ProvisioningOp', boot_time_s: float,
+        self, region: Region, op: ProvisioningOp, boot_time_s: float,
     ) -> None:
         """
         Pianifica il completamento del boot di un nodo avviato dall'attuatore.
@@ -405,7 +405,7 @@ class Simulation:
         else:
             self._ctx.engine.schedule_after(boot_time_s, event)
 
-    def _create_provisioned_node(self, region: Region, op: 'ProvisioningOp') -> Node:
+    def _create_provisioned_node(self, region: Region, op: ProvisioningOp) -> Node:
         """
         Crea e configura un nodo appena avviato nel ring secondo i parametri dello scenario.
 
@@ -444,7 +444,7 @@ class Simulation:
         return node
 
     def _schedule_node_drain(
-        self, region: Region, op: 'DrainingOp', shutdown_time_s: float,
+        self, region: Region, op: DrainingOp, shutdown_time_s: float,
     ) -> None:
         """
         Pianifica lo spegnimento definitivo di un nodo che ha completato il drain.

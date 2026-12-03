@@ -7,8 +7,6 @@ energia, costo D, reward totale) ed esporta:
   - benchmark.html  (report grafico autonomo con barre media ± std)
 """
 
-from __future__ import annotations
-
 import argparse
 import csv
 import math

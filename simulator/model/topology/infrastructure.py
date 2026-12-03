@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from numpy.random import Generator
 from simulator.utils.validation import nonempty_string
 from .node import Node
 from .ring import ArchitectureRing
@@ -15,7 +16,6 @@ from ..scheduling.load_balancer import LoadBalancer, RandomLoadBalancer
 from ..scheduling.offloading import NodeScheduling, OffloadingScheduler
 
 if TYPE_CHECKING:
-    from numpy.random import Generator
     from simulator.bindings import NodeBindings
     from .region import Region
 
@@ -25,8 +25,8 @@ class Infrastructure:
 
     def __init__(
         self, load_balancer: LoadBalancer | None = None, *,
-        region: 'Region | None' = None,
-        node_bindings: 'NodeBindings | None' = None,
+        region: Region | None = None,
+        node_bindings: NodeBindings | None = None,
     ) -> None:
         self._rings: dict[str, ArchitectureRing] = {}
         self._region = region
@@ -92,7 +92,7 @@ class Infrastructure:
     def create_node(
         self, ring_id: str, name: str, machine_tag: str | None = None,
         *, idle_timeout: float = 600, queue_capacity: int = 0,
-        eviction_rng: 'Generator | None' = None,
+        eviction_rng: Generator | None = None,
     ) -> Node:
         """Crea un nodo nell'anello specificato, che deve già esistere."""
         ring = self.get_ring(ring_id)

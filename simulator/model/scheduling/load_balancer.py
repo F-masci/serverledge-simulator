@@ -1,19 +1,24 @@
 """Strategie di selezione dell'anello di destinazione per le invocazioni."""
 
+from __future__ import annotations
+
 import json
 from abc import ABC, abstractmethod
 from bisect import bisect_left
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar, Never
+from typing import TYPE_CHECKING, ClassVar, Never
 
 from simulator.random.streams import RandomStreams, StreamKind
+from simulator.utils.hashing import fnv1a_32
 from simulator.utils.validation import positive_integer, positive_number
 from ..execution.function import Function
 from ..execution.request import Request, RequestStatus
-from ..topology.node import Node
-from ..topology.ring import ArchitectureRing
+
+if TYPE_CHECKING:
+    from ..topology.node import Node
+    from ..topology.ring import ArchitectureRing
 
 
 class LoadBalancerMode(StrEnum):
@@ -529,7 +534,7 @@ class ArchitectureUnawareLoadBalancer(LoadBalancer):
         targets: dict[int, list[Node]] = {}
         for node in nodes:
             for index in range(self._replicas):
-                position = ArchitectureRing._hash(f'{node.id.key}#{index}')
+                position = fnv1a_32(f'{node.id.key}#{index}')
                 if position not in targets:
                     positions.append(position)
                     targets[position] = []
@@ -548,7 +553,7 @@ class ArchitectureUnawareLoadBalancer(LoadBalancer):
         if target_count == 0 or size == 0:
             return
 
-        start = bisect_left(self._positions, ArchitectureRing._hash(function.name))
+        start = bisect_left(self._positions, fnv1a_32(function.name))
         seen: set[Node] = set()
         for offset in range(size):
             node = self._targets[self._positions[(start + offset) % size]][-1]

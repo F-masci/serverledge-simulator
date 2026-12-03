@@ -1,23 +1,19 @@
 """Ambiente Gymnasium per l'addestramento RL (Ray RLlib) dello scaler regionale."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
+from simulator.core.simulation import Simulation
 from simulator.io.scaler import ScalerConfig, ScalerMode
 from simulator.io.scenario import Scenario
 from simulator.model.events import Event
 from simulator.random import ArrivalPhase
 from scaler.contracts import FEATURES_PER_RING, ScalingCommand
-
-if TYPE_CHECKING:
-    from simulator.core.simulation import Simulation
 
 
 @dataclass(frozen=True)

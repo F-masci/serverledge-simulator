@@ -77,11 +77,11 @@ class Request:
     ### Infrastructure ###
 
     @property
-    def container(self) -> 'DockerContainer | None':
+    def container(self) -> DockerContainer | None:
         return self._container
 
     @property
-    def node(self) -> 'Node | None':
+    def node(self) -> Node | None:
         node = self._node
         container = self.container
         if node is None and container is not None:
@@ -99,7 +99,7 @@ class Request:
         return self.ring.infrastructure
 
     @property
-    def region(self) -> 'Region | None':
+    def region(self) -> Region | None:
         region = self._region
         node = self.node
         if region is None and node is not None:
@@ -185,7 +185,7 @@ class Request:
         return self._allow_offloading and self._offloaded_from is None
 
     @property
-    def offloaded_from(self) -> 'Node | None':
+    def offloaded_from(self) -> Node | None:
         """Nodo sorgente da cui la richiesta è stata inoltrata, o None se non offloaded."""
         return self._offloaded_from
 
@@ -203,7 +203,7 @@ class Request:
 
     ## Infra management ##
 
-    def enter_region(self, region: 'Region', now: float) -> None:
+    def enter_region(self, region: Region, now: float) -> None:
         if self._status is not RequestStatus.IN_TRANSIT:
             self.ensure_created()
         self._region = region
@@ -213,13 +213,13 @@ class Request:
         if self._status is RequestStatus.IN_TRANSIT:
             self._handle_change_status(RequestStatus.CREATED, None)
 
-    def start_transfer(self, region: 'Region', return_delay: float) -> None:
+    def start_transfer(self, region: Region, return_delay: float) -> None:
         self.ensure_created()
         self._region = region
         self._return_delay = return_delay
         self._handle_change_status(RequestStatus.IN_TRANSIT, None)
 
-    def mark_offloaded(self, source: 'Node') -> None:
+    def mark_offloaded(self, source: Node) -> None:
         self.ensure_created()
         if not self.can_offload:
             raise ValueError('Offloading non consentito per questa richiesta')
@@ -254,7 +254,7 @@ class Request:
         self._service_duration = region.service_time_s
         self._handle_change_status(RequestStatus.ACCEPTED, self.on_accepted)
 
-    def reject(self, reason: str, *, node: 'Node | None' = None) -> None:
+    def reject(self, reason: str, *, node: Node | None = None) -> None:
         """Registra il rifiuto definitivo e l'eventuale nodo destinatario."""
         self.ensure_created()
 

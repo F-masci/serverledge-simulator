@@ -1,7 +1,5 @@
 """Wrapper di inferenza PyTorch RLlib e caricamento checkpoint (senza cluster Ray)."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import numpy as np

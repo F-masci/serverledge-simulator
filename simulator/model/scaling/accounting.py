@@ -1,11 +1,10 @@
 """Contabilità continua di energia K_t, attese D_t, reward e osservazioni per regione."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import numpy as np
+from simulator.model.execution.request import Request
+from simulator.model.topology.node import Node
 from simulator.observer.notifications import (
     ContainerStateChanged, NodeRegistered, NodeRemoved, Notification, RequestAccepted,
     RequestArrived, RequestCompleted, RequestDelivered, RequestForwarded, RequestQueued,
@@ -16,10 +15,6 @@ from scaler.contracts import FEATURES_PER_RING, RingObservation, ZoneObservation
 from scaler.core import ObservationEncoder, RewardCalculator
 
 from .actuator import RegionActuator, RingActuator
-
-if TYPE_CHECKING:
-    from simulator.model.execution.request import Request
-    from simulator.model.topology.node import Node
 
 _JOULES_PER_KWH = 3_600_000.0
 

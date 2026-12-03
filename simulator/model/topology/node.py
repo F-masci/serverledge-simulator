@@ -13,6 +13,7 @@ from itertools import count
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from numpy.random import Generator
 from simulator.random.streams import RandomStreams, StreamKind
 from simulator.utils.validation import integer, nonnegative_number, positive_integer, positive_number
 from ..execution.container import DockerContainer, ContainerState
@@ -22,7 +23,6 @@ from ..execution.request import Request
 from ..scheduling.offloading import NodeScheduling, OffloadingScheduler
 
 if TYPE_CHECKING:
-    from numpy.random import Generator
     from .region import Region
     from .infrastructure import Infrastructure
     from .ring import ArchitectureRing
@@ -127,8 +127,8 @@ class Node:
         *,
         idle_timeout: float = 600,
         queue_capacity: int = 0,
-        ring: 'ArchitectureRing | None' = None,
-        eviction_rng: 'Generator | None' = None,
+        ring: ArchitectureRing | None = None,
+        eviction_rng: Generator | None = None,
     ) -> None:
         # Identificativo univoco del nodo; stringa vuota o None ricadono sull'architettura come in Go.
         self._id = NodeID(
@@ -187,7 +187,7 @@ class Node:
         return self._ring
 
     @property
-    def infrastructure(self) -> 'Infrastructure':
+    def infrastructure(self) -> Infrastructure:
         return self.ring.infrastructure
 
     @property

@@ -1,16 +1,12 @@
 """Specifica dei binding di ciclo di vita da associare ai nodi."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from simulator.model.execution.container import ContainerState, DockerContainer
-    from simulator.model.topology.node import Node
-    from simulator.model.topology.region import Region
-    from simulator.model.execution.request import Request
+from simulator.model.execution.container import ContainerState, DockerContainer
+from simulator.model.execution.request import Request
+from simulator.model.topology.node import Node
+from simulator.model.topology.region import Region
 
 
 @dataclass(frozen=True)

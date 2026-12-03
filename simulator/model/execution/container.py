@@ -29,7 +29,7 @@ class DockerContainer:
     Rappresenta lo stato di un container Docker
     """
 
-    def __init__(self, container_id: str, function: Function, *, node: 'Node | None' = None) -> None:
+    def __init__(self, container_id: str, function: Function, *, node: Node | None = None) -> None:
         self._id = container_id
         self._node = node
         self._function = function

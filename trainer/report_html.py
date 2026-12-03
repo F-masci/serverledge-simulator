@@ -1,7 +1,5 @@
 """Generatore di report HTML autonomo per i risultati dell'addestramento PPO."""
 
-from __future__ import annotations
-
 from base64 import b64encode
 from datetime import datetime
 from html import escape

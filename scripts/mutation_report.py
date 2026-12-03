@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Genera il report Markdown e JSON dai risultati di `mutmut` (v3) per GitHub Actions."""
 
-from __future__ import annotations
-
 import argparse
 import ast
 import json

@@ -5,13 +5,14 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING
 
+from numpy.random import Generator
+from simulator.utils.hashing import fnv1a_32
 from simulator.utils.validation import nonempty_string, positive_integer, positive_number
 from .node import Node
 from ..execution.function import Function
 from ..execution.request import Request
 
 if TYPE_CHECKING:
-    from numpy.random import Generator
     from simulator.bindings import NodeBindings
     from .region import Region
     from .infrastructure import Infrastructure
@@ -88,10 +89,7 @@ class ArchitectureRing:
     @staticmethod
     def _hash(key: str) -> int:
         """Calcola l'hash FNV-1a sui byte UTF-8 con aritmetica a 32 bit senza segno."""
-        value = 2166136261
-        for byte in key.encode('utf-8'):
-            value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
-        return value
+        return fnv1a_32(key)
 
     #################################
     ### Internal state management ###
@@ -102,7 +100,7 @@ class ArchitectureRing:
     def create_node(
         self, name: str, machine_tag: str | None = None,
         *, idle_timeout: float = 600, queue_capacity: int = 0,
-        eviction_rng: 'Generator | None' = None,
+        eviction_rng: Generator | None = None,
     ) -> Node:
         """Crea un nodo con le capacità, l'architettura e il machine_tag dell'anello."""
         name = nonempty_string(name, 'name')

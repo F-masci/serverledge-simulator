@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 
 from ..execution.function import Function
 from ..execution.request import Request
+from ..topology.node import Node
 from .event import Event
 
 if TYPE_CHECKING:
     from simulator.bindings import RequestBindings
 
-    from ..topology.node import Node
     from ..topology.region import Region
 
 
