@@ -280,7 +280,7 @@ cmd_run() {
   echo "==> [4/5] Replay della stessa traccia sul sistema Serverledge reale..."
   if [[ "$scaler_policy" != "none" ]]; then
     local daemon_args=(
-      -m scaler.daemon
+      -m scaler
       --region SIM_EDGE
       --ring "amd64=${scaler_addr}"
       --interval "$scaler_interval"

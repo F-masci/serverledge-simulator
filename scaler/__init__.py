@@ -12,11 +12,13 @@ from .core import (
 )
 
 _LAZY_EXPORTS = {
-    'ActionMaskingPPOTorchRLModule': ('.rllib.module', 'ActionMaskingPPOTorchRLModule'),
+    'ActionMaskingDQNTorchRLModule': ('.rllib.ddqn', 'ActionMaskingDQNTorchRLModule'),
+    'ActionMaskingPPOTorchRLModule': ('.rllib.ppo', 'ActionMaskingPPOTorchRLModule'),
     'GrpcScalingBackend': ('.grpc.backend', 'GrpcScalingBackend'),
-    'RLlibPPOPolicy': ('.rllib.policy', 'RLlibPPOPolicy'),
+    'RLlibDDQNPolicy': ('.rllib.ddqn', 'RLlibDDQNPolicy'),
+    'RLlibPPOPolicy': ('.rllib.ppo', 'RLlibPPOPolicy'),
     'ZoneControllerDaemon': ('.daemon', 'ZoneControllerDaemon'),
-    'load_rllib_module': ('.rllib.policy', 'load_rllib_module'),
+    'load_rllib_module': ('.rllib._policy', 'load_rllib_module'),
 }
 
 

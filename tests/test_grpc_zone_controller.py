@@ -8,7 +8,8 @@ import grpc
 from scaler.config import RewardConfig
 from scaler.contracts import CommandOutcome, ScalingActionKind, ScalingCommand
 from scaler.core import ZoneController
-from scaler.daemon import HoldOnlyPolicy, ThresholdBaselinePolicy, ZoneControllerDaemon
+from scaler.core.policies import HoldOnlyPolicy, ThresholdBaselinePolicy
+from scaler.daemon import ZoneControllerDaemon
 from scaler.grpc import GrpcScalingBackend
 from scaler.grpc.v1 import scaling_pb2, scaling_pb2_grpc
 

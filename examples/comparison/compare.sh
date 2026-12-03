@@ -278,7 +278,7 @@ sc = reg.scaler if reg.scaler is not None else s.scaler
 print(sc.reward.w_k, sc.reward.w_t, sc.reward.k_ref, sc.reward.d_ref, sc.history_length, sc.max_scale_step)
 ")
     local daemon_args=(
-      -m scaler.daemon
+      -m scaler
       --region SIM_EDGE
       --ring "edge-x86=${scaler_addr}"
       --ring "edge-arm=127.0.0.1:50052"

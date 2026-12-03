@@ -155,11 +155,11 @@ class TestActuatorAndLifecycle(unittest.TestCase):
         codec = scaler.controller.codec
 
         self.assertEqual(codec.action_dim, 5)
-        self.assertEqual(codec.decode(0), (ScalingActionKind.HOLD, None))
-        self.assertEqual(codec.decode(1), (ScalingActionKind.SCALE_OUT, 'edge-x86'))
-        self.assertEqual(codec.decode(2), (ScalingActionKind.SCALE_IN, 'edge-x86'))
-        self.assertEqual(codec.decode(3), (ScalingActionKind.SCALE_OUT, 'edge-arm'))
-        self.assertEqual(codec.decode(4), (ScalingActionKind.SCALE_IN, 'edge-arm'))
+        self.assertEqual(codec.decode(0), (ScalingActionKind.HOLD, None, 1))
+        self.assertEqual(codec.decode(1), (ScalingActionKind.SCALE_OUT, 'edge-x86', 1))
+        self.assertEqual(codec.decode(2), (ScalingActionKind.SCALE_IN, 'edge-x86', 1))
+        self.assertEqual(codec.decode(3), (ScalingActionKind.SCALE_OUT, 'edge-arm', 1))
+        self.assertEqual(codec.decode(4), (ScalingActionKind.SCALE_IN, 'edge-arm', 1))
 
         mask = codec.action_mask(scaler.accounting.zone_observation(0.0))
         self.assertEqual(mask.tolist(), [True, True, False, False, True])
@@ -598,11 +598,11 @@ class TestGymnasiumEnvAndRLlibPPO(unittest.TestCase):
 
         codec = ActionCodec(('edge-x86',), max_scale_step=3)
         self.assertEqual(codec.action_dim, 7)
-        self.assertEqual(codec.decode_with_count(0), (ScalingActionKind.HOLD, None, 1))
-        self.assertEqual(codec.decode_with_count(1), (ScalingActionKind.SCALE_OUT, 'edge-x86', 1))
-        self.assertEqual(codec.decode_with_count(2), (ScalingActionKind.SCALE_IN, 'edge-x86', 1))
-        self.assertEqual(codec.decode_with_count(5), (ScalingActionKind.SCALE_OUT, 'edge-x86', 3))
-        self.assertEqual(codec.decode_with_count(6), (ScalingActionKind.SCALE_IN, 'edge-x86', 3))
+        self.assertEqual(codec.decode(0), (ScalingActionKind.HOLD, None, 1))
+        self.assertEqual(codec.decode(1), (ScalingActionKind.SCALE_OUT, 'edge-x86', 1))
+        self.assertEqual(codec.decode(2), (ScalingActionKind.SCALE_IN, 'edge-x86', 1))
+        self.assertEqual(codec.decode(5), (ScalingActionKind.SCALE_OUT, 'edge-x86', 3))
+        self.assertEqual(codec.decode(6), (ScalingActionKind.SCALE_IN, 'edge-x86', 3))
         self.assertEqual(codec.encode(ScalingActionKind.SCALE_OUT, 'edge-x86', 3), 5)
 
         obs = ZoneObservation(

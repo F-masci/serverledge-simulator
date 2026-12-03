@@ -61,12 +61,7 @@ class ActionCodec:
 
     ### Encoding and decoding ###
 
-    def decode(self, action_index: int) -> tuple[ScalingActionKind, str | None]:
-        """Decodifica un indice discreto in (ScalingActionKind, ring_id | None)."""
-        kind, ring_id, _ = self._action_space[action_index]
-        return kind, ring_id
-
-    def decode_with_count(self, action_index: int) -> tuple[ScalingActionKind, str | None, int]:
+    def decode(self, action_index: int) -> tuple[ScalingActionKind, str | None, int]:
         """Decodifica un indice discreto in (ScalingActionKind, ring_id | None, count)."""
         return self._action_space[action_index]
 

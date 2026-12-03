@@ -101,7 +101,7 @@ class ZoneController:
         action_idx = self._policy.select_action(obs_vec, mask, rng=self._rng, deterministic=deterministic)
 
         # Decodifica l'azione selezionata in un comando di scaling.
-        kind, ring_id, count = self._codec.decode_with_count(action_idx)
+        kind, ring_id, count = self._codec.decode(action_idx)
 
         # Incrementa l'ID della decisione.
         self._decision_id += 1

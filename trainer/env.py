@@ -180,7 +180,7 @@ class ServerledgeScalingEnv(gym.Env):
         assert scaler is not None
 
         action_idx = int(action)
-        action_kind, ring_id, count = scaler.controller.codec.decode_with_count(action_idx)
+        action_kind, ring_id, count = scaler.controller.codec.decode(action_idx)
         self._step_count += 1
 
         now = ctx.now
