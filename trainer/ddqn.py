@@ -13,7 +13,7 @@ from ray.rllib.core.rl_module.rl_module import RLModuleSpec
 from simulator.io.scenario import Scenario
 from scaler.rllib import ActionMaskingDQNTorchRLModule
 
-from ._ray_logging import make_ray_logger_creator
+from ._ray_logging import configure_ray_log_dir
 from .env import ServerledgeScalingEnv
 
 
@@ -148,7 +148,8 @@ def train_rllib_ddqn(
             randomize_workload=randomize_workload,
             seed=seed,
         )
-        algo = config.build_algo(logger_creator=make_ray_logger_creator('DDQN'))
+        configure_ray_log_dir()
+        algo = config.build_algo()
 
     history: list[dict[str, Any]] = []
     saved_path: str | None = None

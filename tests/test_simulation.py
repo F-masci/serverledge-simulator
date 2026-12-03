@@ -209,8 +209,13 @@ class SimulationTest(unittest.TestCase):
         faster_arr = replace(hello, profile=replace(hello.profile, arrival_rate=4))
         faster_srv = replace(hello, profile=replace(hello.profile, service_rate=8))
 
+        infra = {'rings': [{
+            'id': 'edge', 'arch': 'amd64', 'memory_mb': 8192, 'cpus': 64,
+            'nodes': [{'name': 'n1'}],
+        }]}
+
         def collect(functions, arrivals=5):
-            sim = Simulation(Scenario(functions, seed=42))
+            sim = Simulation(Scenario(functions, seed=42, infrastructure=infra))
             reqs = record_submissions(sim)
             sim.run(arrivals=arrivals)
             return reqs
@@ -254,9 +259,13 @@ class SimulationTest(unittest.TestCase):
             'arrival_rate': 2, 'service_rate': 4, 'first_arrival_time': 1,
             'arrival_distribution': 'deterministic', 'service_distribution': 'deterministic',
         }
+        arm_infra = {'rings': [{
+            'id': 'arm', 'arch': 'arm64', 'machine_tag': 'arm64/demo',
+            'memory_mb': 2048, 'cpus': 4, 'nodes': [{'name': 'n1'}],
+        }]}
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'scenario.json'
-            path.write_text(json.dumps({'functions': [definition]}), encoding='utf-8')
+            path.write_text(json.dumps({'functions': [definition], 'infrastructure': arm_infra}), encoding='utf-8')
             scenario = Scenario.load(path)
             fn = scenario.function_registry.get('custom-f')
             self.assertEqual(fn.runtime, CustomRuntime('demo/app:1'))
