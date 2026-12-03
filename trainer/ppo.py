@@ -13,6 +13,7 @@ from ray.rllib.core.rl_module.rl_module import RLModuleSpec
 from simulator.io.scenario import Scenario
 from scaler.rllib import ActionMaskingPPOTorchRLModule
 
+from ._ray_logging import make_ray_logger_creator
 from .env import ServerledgeScalingEnv
 
 
@@ -148,7 +149,7 @@ def train_rllib_ppo(
             randomize_workload=randomize_workload,
             seed=seed,
         )
-        algo = config.build_algo()
+        algo = config.build_algo(logger_creator=make_ray_logger_creator('PPO'))
     history: list[dict[str, Any]] = []
     saved_path: str | None = None
     best_return_mean: float | None = None

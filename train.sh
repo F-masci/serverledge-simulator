@@ -162,6 +162,8 @@ fi
 
 cd -- "$ROOT_DIR"
 export RAY_AUTH_MODE="${RAY_AUTH_MODE:-disabled}"
+export TUNE_RESULT_DIR="${TUNE_RESULT_DIR:-$ROOT_DIR/.ray/results}"
+export RAY_AIR_LOCAL_CACHE_DIR="${RAY_AIR_LOCAL_CACHE_DIR:-$ROOT_DIR/.ray/results}"
 export PYTHONWARNINGS="${PYTHONWARNINGS:-ignore::DeprecationWarning:ray.rllib.core.rl_module.rl_module}"
 activate_conda_env "$CONDA_ENV_NAME"
 exec python -m trainer "${TRAIN_ARGS[@]}"
